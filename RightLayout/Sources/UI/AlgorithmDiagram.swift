@@ -250,7 +250,7 @@ enum AlgorithmDiagram {
                     id: "scoredDecision",
                     title: "Scored decision",
                     summary: "Every conversion against the word as typed",
-                    detail: "Converts the word through every layout of every language and scores each result by the dictionaries, the frequency lists and the trigrams. A result wins if it is a word and beats the word as typed by the margin.",
+                    detail: "Converts the word through every layout of every language and scores each result by the dictionaries, the frequency lists and the trigrams. A result wins if it is a word and beats the word as typed by the margin. Two letters are too short for the frequency lists: there a Russian word of the built-in lexicon wins over a Latin one only the spell checker knows (\"Ye\" → \"Ну\").",
                     systemImage: "list.number",
                     toggle: .component(.scoredDecision),
                     controls: [
@@ -397,7 +397,7 @@ enum AlgorithmDiagram {
                     id: "punctuationKeyWords",
                     title: "Words with ж, х, э, б, ю",
                     summary: "\"Yf;fk\" → \"Нажал\" as a whole",
-                    detail: "A word whose punctuation keys are Russian letters is converted as a whole if the result is a known word, also in apps whose text can't be read back. So is a word joined by hyphens whose parts are known words (\"Tcnm-kb\" → \"Есть-ли\"). Otherwise it is still converted whole, not in pieces, when a piece next to a punctuation key is a lone letter or no word as typed (\"Yf;fkb\" → \"Нажали\", not \"Yf;али\").",
+                    detail: "A word whose punctuation keys are Russian letters is converted as a whole if the result is a known word, also in apps whose text can't be read back. So is a word joined by hyphens whose parts are known words (\"Tcnm-kb\" → \"Есть-ли\"). Otherwise it is still converted whole, not in pieces, when the key between two pieces is not \".\" or \",\" (\"yf;fkb\" → \"нажали\", not \"на;али\"), or a piece next to it is a lone letter or no word as typed (\"J,yjdb\" → \"Обнови\").",
                     systemImage: "a.magnify",
                     toggle: .component(.punctuationKeyWords)
                 ),

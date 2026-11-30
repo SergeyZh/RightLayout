@@ -118,12 +118,15 @@ final class FieldReportRegressionTests: XCTestCase {
         // "нажали" is not in the frequency list, while "али" is: the split, which left
         // "Yf" as typed, outscored the whole word.
         await MainActor.run { SettingsManager.shared.customEnabledLanguages = [.english, .russian] }
-        let planned = await engine.planCorrection("Yf;fkb", editingEnvironment: .accessibility)
-        guard case .autoReplace(let candidate) = planned.plan else {
-            XCTFail("Yf;fkb: expected an automatic correction, got \(planned.plan)")
-            return
+        // In lowercase "yf" is converted on its own, and "на;али" was kept the same way.
+        for (typed, expected) in [("Yf;fkb", "Нажали"), ("yf;fkb", "нажали")] {
+            let planned = await engine.planCorrection(typed, editingEnvironment: .accessibility)
+            guard case .autoReplace(let candidate) = planned.plan else {
+                XCTFail("\(typed): expected an automatic correction, got \(planned.plan)")
+                continue
+            }
+            XCTAssertEqual(candidate.replacement, expected)
         }
-        XCTAssertEqual(candidate.replacement, "Нажали")
     }
 
     // MARK: "Tcnm-kb" and "Vjue-kb" were only converted by the hotkey in the Claude app
@@ -542,6 +545,41 @@ final class FieldReportRegressionTests: XCTestCase {
             SettingsManager.shared.minAutoCorrectWordLength = saved.0
             SettingsManager.shared.preferredLanguage = saved.1
         }
+    }
+
+    // MARK: "Ye" was left instead of "Ну"
+
+    /// The spell checker takes "ye" (and "kb", "pf", "bp") for English, and two letters
+    /// are too short for the frequency lists, so the word as typed always won.
+    func testTwoLetterRussianWordsOfTheLexiconBeatSpellCheckerOnlyWords() async {
+        let savedMinimum = await MainActor.run { () -> Int in
+            let settings = SettingsManager.shared
+            let saved = settings.minAutoCorrectWordLength
+            settings.customEnabledLanguages = [.english, .russian]
+            settings.activeLayouts = ["en": "abc", "ru": "russianwin"]
+            settings.minAutoCorrectWordLength = 1
+            return saved
+        }
+        let cases: [(String, String, String)] = [
+            ("Ye", "", "Ну"), ("ye", "Это верно", "ну"), ("Ye", "Hello", "Ну"),
+            ("kb", "", "ли"), ("pf", "Это", "за"), ("bp", "", "из")
+        ]
+        for (typed, phrase, expected) in cases {
+            let planned = await engine.planCorrection(typed, phraseBuffer: phrase, editingEnvironment: .accessibility)
+            guard case .autoReplace(let candidate) = planned.plan else {
+                XCTFail("\(typed) after \"\(phrase)\": expected \(expected), got \(planned.plan), why \(planned.trail ?? "-")")
+                continue
+            }
+            XCTAssertEqual(candidate.replacement, expected)
+        }
+        // English words the lexicon or the whitelist knows stay.
+        for typed in ["of", "is", "vs", "ok", "ha", "ta"] {
+            let planned = await engine.planCorrection(typed, editingEnvironment: .accessibility)
+            if case .autoReplace(let candidate) = planned.plan {
+                XCTFail("\(typed) was replaced with \(candidate.replacement)")
+            }
+        }
+        await MainActor.run { SettingsManager.shared.minAutoCorrectWordLength = savedMinimum }
     }
 
     // MARK: "JetBrains" typed on the Russian layout was taken for code

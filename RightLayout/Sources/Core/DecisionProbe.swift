@@ -107,6 +107,7 @@ enum ProbeNote: String, CaseIterable, Sendable {
     case scoredNothing = "Nothing to convert"
     case scoredNotEnough = "Best: \"%@\" (%@) scores %@, needs %@: \"%@\" as typed scores %@ in %@ (a word: %@)"
     case scoredNotAWord = "Best: \"%@\" is not a known word (%@, needs %@)"
+    case scoredLexiconOverSpellChecker = "Two letters: \"%@\" is in the built-in lexicon, \"%@\" only in the spell checker: the conversion wins"
     case confidentDecided = "Confident (%@): decided"
     case belowThreshold = "Confidence %@ below %@: checked further"
     case overridesTypedCorrectly = "Overrides \"typed correctly\": %@ (%@)"

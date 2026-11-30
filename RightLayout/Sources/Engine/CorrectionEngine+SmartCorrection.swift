@@ -213,7 +213,8 @@ extension CorrectionEngine {
     }
 
     /// Whether punctuation the split candidate keeps inside the word is really a letter
-    /// key typed in the wrong layout: a lone letter next to it can't be a word of its own
+    /// key typed in the wrong layout: only "." and "," also part words, a lone letter next
+    /// to one can't be a word of its own
     /// ("J,yjdb" is "Обнови", not "J,нови"), nor can a piece the split leaves as typed
     /// although it is no word ("Yf;fkb" is "Нажали", not "Yf;али"), and the whole
     /// conversion turns it into a letter.
@@ -235,6 +236,9 @@ extension CorrectionEngine {
 
         for i in 1..<(parts.count - 1) {
             guard !parts[i].isWord, parts[i - 1].isWord, parts[i + 1].isWord else { continue }
+            // Only "." and "," also part two words typed without a space; ";" or "[" between
+            // letters is a letter key ("yf;fkb" is "нажали", not "на;али").
+            if parts[i].text != "." && parts[i].text != "," { return true }
             let leftLetters = parts[i - 1].text.filter(\.isLetter).count
             let rightLetters = parts[i + 1].text.filter(\.isLetter).count
             if min(leftLetters, rightLetters) < 2 {
