@@ -2805,13 +2805,15 @@ public final class EventMonitor {
         let normalized = splitBufferContent(token).token
         guard !normalized.isEmpty else { return }
 
-        if lastCommittedToken?.token != normalized {
+        if lastCommittedToken?.token != token {
             updatePhraseBuffer(with: normalized)
         }
 
-        lastCommittedToken = CommittedTokenContext(token: normalized, separator: separator)
+        // The word as typed, quote and all: the hotkey converts what is in the field.
+        // Without the quote, "\"nj" became "\"то" instead of "Это".
+        lastCommittedToken = CommittedTokenContext(token: token, separator: separator)
         lastCommittedTransaction = CommittedTransaction(
-            visibleText: normalized + separator,
+            visibleText: token + separator,
             timestamp: timeProvider.now
         )
     }
