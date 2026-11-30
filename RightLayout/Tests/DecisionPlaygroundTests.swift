@@ -231,6 +231,16 @@ final class DecisionPlaygroundTests: XCTestCase {
         XCTAssertEqual(typedCorrectly.events.first { $0.step == .capitalizedShortWords }?.note, .doesNotApply)
     }
 
+    func testLexiconWordOfTwoLettersBeatsASpellCheckerOnlyWord() async {
+        // "ye" is an English word only to the spell checker; "ну" is in the lexicon.
+        let word = await check("Ye")[0]
+        XCTAssertEqual(word.shown, "Ну")
+        XCTAssertTrue(
+            word.events.contains { $0.step == .scoredDecision && $0.note == .scoredLexiconOverSpellChecker },
+            "\(word.events)"
+        )
+    }
+
     func testOnlyLatinMixedCaseIsTakenForCode() async {
         let identifier = await check("myVar")[0]
         XCTAssertEqual(identifier.outcome, .leave)

@@ -1634,7 +1634,21 @@ actor ConfidenceRouter {
             requiredMargin = max(0.10, requiredMargin - 0.10)
         }
         
-        guard best.q >= bestAsIs + requiredMargin else {
+        // Two letters are too short for the frequency lists, so only the spell checker
+        // speaks for the word as typed, and it takes abbreviations and archaic words for
+        // English ("ye", "kb", "pf"): "Ye" stayed instead of "Ну". A Russian word of the
+        // built-in lexicon wins over a Latin one that neither the lexicon nor the
+        // whitelist knows. Not for Hebrew, whose short words meet English ones ("ha").
+        let lexiconOutweighsSpellChecker = best.hypothesis == .ruFromEnLayout
+            && token.count == 2
+            && best.converted.count == 2
+            && best.converted.allSatisfy(\.isLetter)
+            && best.isStrongAccept
+            && languageData.whitelistedLanguage(token) == nil
+        if lexiconOutweighsSpellChecker, best.q < bestAsIs + requiredMargin {
+            DecisionProbe.record(.scoredDecision, .contributed, .scoredLexiconOverSpellChecker, [best.converted, token])
+        }
+        guard lexiconOutweighsSpellChecker || best.q >= bestAsIs + requiredMargin else {
             // Say what makes the word as typed score so high ("Lf" is an English word to
             // the spell checker), or the refusal can't be understood.
             let asIsLanguage = [(Language.russian, asIsRu), (.english, asIsEn), (.hebrew, asIsHe)]
