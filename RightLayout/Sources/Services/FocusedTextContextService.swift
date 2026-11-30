@@ -702,9 +702,15 @@ package final class FocusedTextContextService {
     }
 
     /// Text as compared with what was typed. Web editors keep a trailing space as a
-    /// no-break space; both are one UTF-16 unit, so ranges stay valid.
+    /// no-break space, and Slack turns typed straight quotes into curly ones (`"nj` showed
+    /// as `“nj`, so "Это" was never put in). Each is one UTF-16 unit, as is what it stands
+    /// for, so ranges stay valid.
     nonisolated package static func comparable(_ text: String) -> String {
         text.replacingOccurrences(of: "\u{00A0}", with: " ")
+            .replacingOccurrences(of: "\u{201C}", with: "\"")
+            .replacingOccurrences(of: "\u{201D}", with: "\"")
+            .replacingOccurrences(of: "\u{2018}", with: "'")
+            .replacingOccurrences(of: "\u{2019}", with: "'")
     }
 
     nonisolated private static func prefix(in text: String, utf16Length: Int) -> String {

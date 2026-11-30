@@ -241,6 +241,54 @@ final class LaggingHostRegressionTests: XCTestCase {
         }
     }
 
+    // MARK: Slack shows typed straight quotes as curly ones
+
+    // From a Slack report: "\"nj " showed as "“nj " (word_before_caret=“nj), every check
+    // failed, and "Это" was never put in.
+
+    func testBoundaryIsVerifiedWithACurlyQuoteForAStraightOne() {
+        let text = "Ок. \u{201C}nj "
+        guard case .verified(let context) = FocusedTextContextService.verifyCommittedBoundary(
+            token: "\"nj",
+            separator: " ",
+            in: snapshot(text)
+        ) else {
+            return XCTFail("Slack's curly quote is the straight one that was typed")
+        }
+        XCTAssertEqual(context.verifiedRange, NSRange(location: 4, length: 4))
+
+        // Before the space shows, and with letters typed after it.
+        guard case .verified = FocusedTextContextService.verifyCommittedBoundary(
+            token: "\"nj",
+            separator: " ",
+            in: snapshot("\u{201C}nj")
+        ) else {
+            return XCTFail("The word alone, with Slack's quote, must verify")
+        }
+        guard case .verified(let trailing) = FocusedTextContextService.verifyCommittedBoundary(
+            token: "\"nj",
+            separator: " ",
+            trailingCharacterCount: 3,
+            in: snapshot("\u{201C}nj dth")
+        ) else {
+            return XCTFail("The word, its space and what was typed after must verify")
+        }
+        XCTAssertEqual(trailing.verifiedRange, NSRange(location: 0, length: 7))
+    }
+
+    func testSuffixIsVerifiedWithCurlyQuotes() {
+        for (typed, shown) in [("\"nj\"", "\u{201C}nj\u{201D}"), ("'nj", "\u{2018}nj"), ("ljy't", "ljy\u{2019}t")] {
+            guard case .verified(let context) = FocusedTextContextService.verifyExpectedSuffix(typed, in: snapshot(shown)) else {
+                XCTFail("\(shown) shows what was typed, \(typed)")
+                continue
+            }
+            XCTAssertEqual(context.verifiedRange, NSRange(location: 0, length: length(shown)))
+        }
+        guard case .mismatch = FocusedTextContextService.verifyExpectedSuffix("\"nj", in: snapshot("\u{00AB}nj")) else {
+            return XCTFail("A different quote is still different text")
+        }
+    }
+
     // MARK: The session's text differs from the field's, and the caret lags
 
     // From a bb report: the session missed a line break and took "этапе." and "Lkz" as one

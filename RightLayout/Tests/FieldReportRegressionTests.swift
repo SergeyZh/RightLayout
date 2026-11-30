@@ -279,6 +279,17 @@ final class FieldReportRegressionTests: XCTestCase {
         XCTAssertEqual(candidate.replacement, "Это")
     }
 
+    /// Slack: the automatic correction failed and the hotkey got "nj" without its quote,
+    /// giving "\"то". With the quote the hotkey gives the whole word.
+    func testHotkeyConvertsAWordStartingWithAQuoteKeyWhole() async {
+        await MainActor.run {
+            SettingsManager.shared.customEnabledLanguages = [.english, .russian]
+            SettingsManager.shared.activeLayouts = ["en": "abc", "ru": "russianwin"]
+        }
+        let corrected = await engine.correctLastWord("\"nj", bundleId: "com.tinyspeck.slackmacgap")
+        XCTAssertEqual(corrected, "Это")
+    }
+
     /// The reporter's own settings: the aggressive preset, the ABC layout, learning on.
     func testWordStartingWithAQuoteKeyIsCorrectedWithTheReportersSettings() async {
         let saved = await MainActor.run { () -> (SettingsManager.BehaviorPreset, Int, Double) in
