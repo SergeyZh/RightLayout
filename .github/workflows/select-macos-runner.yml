@@ -27,7 +27,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
-          RUNNER_NAME: tahoe-xcode-1-1
+          TARGET_RUNNER_NAME: tahoe-xcode-1-1
           SELF_HOSTED_LABELS: '["self-hosted","macOS","ARM64","tartelet"]'
         run: |
           labels='["macos-26"]'
@@ -35,7 +35,7 @@ jobs:
             echo 'Runner status token unavailable. Using macos-26.'
           elif available=$(
             timeout 20s gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" |
-              jq -r --arg name "$RUNNER_NAME" --argjson labels "$SELF_HOSTED_LABELS" '
+              jq -r --arg name "$TARGET_RUNNER_NAME" --argjson labels "$SELF_HOSTED_LABELS" '
                 ($labels | map(ascii_downcase)) as $required
                 | [.[].runners[] | select($required - [.labels[].name | ascii_downcase] == [])]
                 | length == 1 and (.[0] | .name == $name and .status == "online" and .busy == false)
@@ -44,7 +44,7 @@ jobs:
             if [[ "$available" == true ]]; then
               labels="$SELF_HOSTED_LABELS"
             else
-              echo "$RUNNER_NAME is unavailable or its labels match multiple runners. Using macos-26."
+              echo "$TARGET_RUNNER_NAME is unavailable or its labels match multiple runners. Using macos-26."
             fi
           else
             echo '::warning::Could not check the self-hosted runner status. Using macos-26.'
