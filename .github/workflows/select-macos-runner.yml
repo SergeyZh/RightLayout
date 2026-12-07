@@ -1,0 +1,53 @@
+name: Select macOS runner
+
+on:
+  workflow_call:
+    secrets:
+      RUNNER_STATUS_TOKEN:
+        description: Fine-grained token with Administration read access to this repository
+        required: false
+    outputs:
+      labels:
+        description: JSON array of labels for runs-on
+        value: ${{ jobs.select.outputs.labels }}
+
+permissions: {}
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      labels: ${{ steps.select.outputs.labels }}
+    steps:
+      # Tartelet supplies these labels on each new VM. GitHub routes by labels, so
+      # use them only when they identify the intended runner uniquely.
+      - name: Check whether the Tartelet runner is available
+        id: select
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          RUNNER_NAME: tahoe-xcode-1-1
+          SELF_HOSTED_LABELS: '["self-hosted","macOS","ARM64","tartelet"]'
+        run: |
+          labels='["macos-26"]'
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo 'Runner status token unavailable. Using macos-26.'
+          elif available=$(
+            timeout 20s gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" |
+              jq -r --arg name "$RUNNER_NAME" --argjson labels "$SELF_HOSTED_LABELS" '
+                ($labels | map(ascii_downcase)) as $required
+                | [.[].runners[] | select($required - [.labels[].name | ascii_downcase] == [])]
+                | length == 1 and (.[0] | .name == $name and .status == "online" and .busy == false)
+              '
+          ); then
+            if [[ "$available" == true ]]; then
+              labels="$SELF_HOSTED_LABELS"
+            else
+              echo "$RUNNER_NAME is unavailable or its labels match multiple runners. Using macos-26."
+            fi
+          else
+            echo '::warning::Could not check the self-hosted runner status. Using macos-26.'
+          fi
+          echo "Selected runner labels $labels"
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"

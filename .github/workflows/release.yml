@@ -67,10 +67,17 @@ jobs:
             echo "It is built by the run named \"Release: v$VERSION …\" in [Release runs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml)."
           } >> "$GITHUB_STEP_SUMMARY"
 
+  select-runner:
+    if: github.event_name == 'repository_dispatch'
+    uses: ./.github/workflows/select-macos-runner.yml
+    secrets:
+      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+
   build:
     name: Build, sign and publish
-    if: github.event_name == 'repository_dispatch'
-    runs-on: macos-26
+    needs: select-runner
+    if: ${{ !cancelled() && github.event_name == 'repository_dispatch' }}
+    runs-on: ${{ fromJSON(needs.select-runner.outputs.labels || '["macos-26"]') }}
     # Signing secrets live in the "release" environment, which only main can deploy to,
     # so workflows from other branches and PRs can't read them.
     environment: release
