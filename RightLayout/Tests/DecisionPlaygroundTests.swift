@@ -182,6 +182,16 @@ final class DecisionPlaygroundTests: XCTestCase {
         XCTAssertFalse(word.events.contains { $0.step == .accessibilityWrite || $0.step == .verifiedRetype })
     }
 
+    /// "Ж-)" has no word to count the letters of, so it was never retyped blind.
+    func testAnEmoticonIsRetypedBlind() async {
+        for (typed, emoticon) in [("Ж-)", ":-)"), ("Ж)", ":)"), ("ж-)", ";-)"), ("Ж(", ":("), ("ЖВ", ":D")] {
+            let word = await check(typed, in: .hidesText)[0]
+            XCTAssertEqual(word.outcome, .replace, "\(typed): \(word.events)")
+            XCTAssertEqual(word.shown, emoticon)
+            XCTAssertTrue(steps(word, .decided).contains(.blindRetype), typed)
+        }
+    }
+
     func testAnUnknownAppThatHidesItsTextIsLeftToTheHotkey() async {
         let word = await check("ghbdtn", in: .unknownHidden)[0]
         XCTAssertEqual(word.outcome, .hotkeyOnly)

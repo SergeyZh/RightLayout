@@ -61,6 +61,8 @@ package struct VerifiedEditContext: @unchecked Sendable {
 package struct InputSessionSeed: Sendable {
     package let typedToken: String
     package let phraseContext: String
+    /// A line break follows the last word of `phraseContext`.
+    package let phraseEndsLine: Bool
     package let sourceApp: String?
     package let snapshotRevision: UInt64
 }
@@ -399,10 +401,14 @@ package final class FocusedTextContextService {
             typedToken = ""
         }
 
-        let phraseContext = trailingPhraseContext(in: beforeCaret)
+        // Without the word being typed: with it, "Z" came after itself.
+        let beforeWord = String(beforeCaret.dropLast(typedToken.count))
+        let phraseContext = trailingPhraseContext(in: beforeWord)
+        let sinceLastWord = beforeWord.reversed().prefix { !$0.isLetter && !$0.isNumber }
         return InputSessionSeed(
             typedToken: typedToken,
             phraseContext: phraseContext,
+            phraseEndsLine: sinceLastWord.contains(where: \.isNewline),
             sourceApp: snapshot.bundleId,
             snapshotRevision: snapshot.revision
         )

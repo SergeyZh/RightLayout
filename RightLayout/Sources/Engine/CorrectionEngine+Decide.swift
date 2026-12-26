@@ -1232,7 +1232,11 @@ extension CorrectionEngine {
               Self.singleLetterWords[.english]?.contains(text.lowercased()) == false else {
             return nil
         }
-        let previous = phraseBuffer.split(separator: " ").last.map(String.init)
+        // A list mark or an emoticon before the letter is no word: the field, read back
+        // after a click, gives it as one ("- Z" is "- Я").
+        let previous = phraseBuffer.split(separator: " ")
+            .last { $0.contains { $0.isLetter || $0.isNumber } }
+            .map(String.init)
         let followsRussianWord = previous.map(Self.isRussianWord) ?? false
         let preset = await settings.behaviorPreset
         let limits = await settings.autoCorrectionLimits
@@ -1302,7 +1306,7 @@ extension CorrectionEngine {
         )
     }
 
-    private static let sentenceEndings: Set<Character> = [".", "!", "?", "…"]
+    static let sentenceEndings: Set<Character> = [".", "!", "?", "…"]
 
     /// Tells the Algorithm page's probe what kind of word the policy saw and its verdict.
     private static func probePolicy(evidence: DecisionEvidence, disposition: CorrectionDisposition) {
