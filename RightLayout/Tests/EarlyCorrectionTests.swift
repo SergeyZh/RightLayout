@@ -250,6 +250,39 @@ final class EarlyCorrectionTests: XCTestCase {
         }
     }
 
+    /// The letters in the brackets can be a word of their own in the other layout ("kf"),
+    /// which says nothing about the word before them.
+    @MainActor
+    func testEndingsInBracketsStayWithTheirWord() async throws {
+        let engine = defaultEngine()
+        func finished(_ typed: String) async throws -> String? {
+            let early = try XCTUnwrap(firstCorrection(typed, [.english, .russian]), typed)
+            let shown = try XCTUnwrap(LayoutMapper.shared.convert(typed, from: early.source, to: early.target, activeLayouts: Self.layouts))
+            return await finish(shown, early, engine: engine)
+        }
+        for (typed, word) in [("ghbitk(kf)", "пришел(ла)"), ("hjccbb(f)", "россии(а)")] {
+            let result = try await finished(typed)
+            XCTAssertEqual(result, word)
+        }
+        for code in ["bcrypt(kf)", "dct(kf)"] {
+            let result = try await finished(code)
+            XCTAssertEqual(result, code)
+        }
+
+        var checked = 0, putBack: [String] = []
+        for word in try words(.russian, limit: 400) where word.text.count > 3 {
+            let typed = try XCTUnwrap(LayoutMapper.shared.convert(word.text, from: .russian, to: .english, activeLayouts: Self.layouts))
+            guard let early = firstCorrection(typed, [.english, .russian]) else { continue }
+            for end in ["(а)", "(ла)"] {
+                checked += 1
+                if await finish(word.text + end, early, engine: engine) != word.text + end { putBack.append(word.text + end) }
+            }
+        }
+        print("EARLY endings in brackets: \(checked), put back \(putBack)")
+        XCTAssertGreaterThan(checked, 200)
+        XCTAssertLessThanOrEqual(putBack.count, checked / 50, "\(putBack)")
+    }
+
     /// Common words corrected early, the layout switched back by hand right after it: the
     /// keys that follow are in the layout the word was started in.
     @MainActor
