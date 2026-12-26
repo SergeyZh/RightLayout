@@ -163,7 +163,7 @@ enum AlgorithmDiagram {
                     id: "singleRussianLetter",
                     title: "One-letter Russian words",
                     summary: "\"Прочитай b\" → \"Прочитай и\"",
-                    detail: "A Latin letter that is a one-letter Russian word is fixed at once after a Russian word, or as a capital starting a sentence after one. A new line starts a sentence too: \"Z\" at its start is \"Я\". A capital inside a sentence (\"план B\") is left alone.",
+                    detail: "A Latin letter that is a one-letter Russian word is fixed at once after a Russian word, or as a capital starting a sentence after one. A new line starts a sentence too: \"Z\" at its start is \"Я\", also after a list mark (\"- Z\"). A capital inside a sentence (\"план B\") is left alone.",
                     systemImage: "character",
                     toggle: .component(.singleRussianLetter),
                     decidesAlone: true
@@ -513,7 +513,7 @@ enum AlgorithmDiagram {
                     id: "blindRetype",
                     title: "Blind retyping",
                     summary: "Backspace and retype without seeing the text",
-                    detail: "Where the text can't be read, the word is erased with Backspace and retyped without a check, so only in apps known to take it, right after the word was typed, for words of up to 18 letters with high confidence, and never when the word ends a line or is followed by a Tab. Elsewhere the word stays as typed and the hotkey still works.",
+                    detail: "Where the text can't be read, the word is erased with Backspace and retyped without a check, so only in apps known to take it, right after the word was typed, for emoticons and words of up to 18 letters with high confidence, and never when the word ends a line or is followed by a Tab. Elsewhere the word stays as typed and the hotkey still works.",
                     systemImage: "eye.slash",
                     toggle: .alwaysOn,
                     controls: [.blindConfidence, .blindReplayDelay]

@@ -251,7 +251,9 @@ enum DecisionPlayground {
             if separator.contains(where: \.isNewline) {
                 probe.append(step: .blindRetype, effect: .rejected, note: .notRetypedNewline, arguments: [])
                 applied = false
-            } else if !(minimum...18).contains(letters) {
+            } else if EventMonitor.blindReplayWordRefusal(
+                original: original, replacement: replacement, minimumWordLength: settings.minimumWordLength
+            ) != nil {
                 probe.append(step: .blindRetype, effect: .rejected, note: .notRetypedLength, arguments: [String(letters), String(minimum)])
                 applied = false
             } else if (confidence ?? 0) < settings.blindConfidence {

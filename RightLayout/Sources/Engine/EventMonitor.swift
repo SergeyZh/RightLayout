@@ -17,6 +17,9 @@ public final class EventMonitor {
         /// being typed (its separator, what is left of a word being erased), or nil when
         /// the session doesn't know what lies before the caret.
         var charactersAfterPhrase: Int?
+        /// A line break follows the last word of `phraseContext`. Kept here because the
+        /// last committed word is forgotten on a scroll or a click, and by a list mark.
+        var phraseEndsLine = false
         var startedAt: Date = .distantPast
         var lastMutationAt: Date = .distantPast
         var isDirty: Bool = false
@@ -728,6 +731,9 @@ public final class EventMonitor {
                 if let gap = inputSession.charactersAfterPhrase {
                     inputSession.charactersAfterPhrase = gap + chars.count
                 }
+                if chars.contains(where: \.isNewline) {
+                    inputSession.phraseEndsLine = true
+                }
                 return Unmanaged.passUnretained(event)
             }
 
@@ -982,6 +988,7 @@ public final class EventMonitor {
             if let last = lastCommittedToken {
                 lastCommittedToken = CommittedTokenContext(token: last.token, separator: last.separator + "\r")
             }
+            inputSession.phraseEndsLine = true
         }
     }
 
@@ -1016,6 +1023,8 @@ public final class EventMonitor {
             bumpSessionMutation(at: timeProvider.now)
         } else {
             erasePhraseContextCharacter()
+            // It may be the line break that is erased.
+            inputSession.phraseEndsLine = false
             inputSession.isDirty = true
             inputSession.lastVerifiedSnapshot = nil
             inputSession.mutationSeq &+= 1
@@ -1061,7 +1070,7 @@ public final class EventMonitor {
     }
 
     private func keepCommittedWordAsTyped(token: String, separator: String) {
-        updatePhraseBuffer(with: splitBufferContent(token).token)
+        updatePhraseBuffer(with: phraseWord(token), separator: separator)
         lastCommittedToken = CommittedTokenContext(token: token, separator: separator)
         clearTransliterationHint()
         lastCorrectionTrackingId = nil
@@ -1151,7 +1160,8 @@ public final class EventMonitor {
         // replace. Most words need no correction and never touch Accessibility here.
         // A line break after the last word starts the line anew: "Z" at the start of a
         // line is "Я", not a capital letter inside a sentence ("план B").
-        let startsLine = lastCommittedToken?.separator.contains(where: \.isNewline) == true
+        let startsLine = inputSession.phraseEndsLine
+            || lastCommittedToken?.separator.contains(where: \.isNewline) == true
         var planned = await engine.planCorrection(
             token,
             phraseBuffer: inputSession.phraseContext + (startsLine ? "\n" : ""),
@@ -1278,7 +1288,7 @@ public final class EventMonitor {
                     fields: ["token": combinedStem, "replacement": pendingCorrection, "reason": "tab_not_in_field"]
                 )
                 await engine.resetCycling()
-                updatePhraseBuffer(with: splitBufferContent(token).token)
+                updatePhraseBuffer(with: phraseWord(token), separator: separator)
                 lastCommittedToken = CommittedTokenContext(token: token, separator: separator)
                 return false
             }
@@ -1308,7 +1318,7 @@ public final class EventMonitor {
             }
 
             replaceLastPhraseBufferWord(from: pendingOriginal, to: pendingCorrection)
-            updatePhraseBuffer(with: splitBufferContent(outputToken).token)
+            updatePhraseBuffer(with: phraseWord(outputToken), separator: separator)
             lastCommittedToken = CommittedTokenContext(token: outputToken, separator: separator)
             setTransliterationHint(planned.result.transliterationSuggestion, separator: separator, commitRevision: expectedMutationSeq)
             await commitReplacementTransaction(
@@ -1405,7 +1415,7 @@ public final class EventMonitor {
                 // correction that never happened (which made it work only on the
                 // second press).
                 await engine.resetCycling()
-                updatePhraseBuffer(with: splitBufferContent(token).token)
+                updatePhraseBuffer(with: phraseWord(token), separator: separator)
                 lastCommittedToken = CommittedTokenContext(token: token, separator: separator)
                 setTransliterationHint(nil, separator: separator, commitRevision: expectedMutationSeq)
                 return false
@@ -1471,7 +1481,7 @@ public final class EventMonitor {
             }
 
             lastCommittedToken = CommittedTokenContext(token: candidate.replacement, separator: separator)
-            updatePhraseBuffer(with: splitBufferContent(candidate.replacement).token)
+            updatePhraseBuffer(with: phraseWord(candidate.replacement), separator: separator)
             setTransliterationHint(nil, separator: separator, commitRevision: expectedMutationSeq)
             await commitReplacementTransaction(
                 transaction,
@@ -1494,7 +1504,7 @@ public final class EventMonitor {
             runtimeState = .tracking
             return true
         case .hint, .none:
-            updatePhraseBuffer(with: splitBufferContent(outputToken).token)
+            updatePhraseBuffer(with: phraseWord(outputToken), separator: separator)
             lastCommittedToken = CommittedTokenContext(token: outputToken, separator: separator)
             setTransliterationHint(planned.result.transliterationSuggestion, separator: separator, commitRevision: expectedMutationSeq)
         case .manualCycle:
@@ -1748,8 +1758,8 @@ public final class EventMonitor {
             )
             if let applied {
                 replaceLastPhraseBufferWord(
-                    from: splitBufferContent(currentVisible).token,
-                    to: splitBufferContent(newText).token
+                    from: phraseWord(currentVisible),
+                    to: phraseWord(newText)
                 )
                 let manualTransaction = await buildManualTransaction(
                     original: currentVisible,
@@ -1782,8 +1792,8 @@ public final class EventMonitor {
             )
             if let applied {
                 replaceLastPhraseBufferWord(
-                    from: splitBufferContent(original).token,
-                    to: splitBufferContent(corrected).token
+                    from: phraseWord(original),
+                    to: phraseWord(corrected)
                 )
                 await commitReplacementTransaction(result.transaction, editResult: applied, verifiedContext: verified?.context)
                 if shouldSwitchLayout(after: applied, hostRuntimeProfile: hostProfile, manual: true) {
@@ -1910,8 +1920,8 @@ public final class EventMonitor {
             )
             if let applied {
                 replaceLastPhraseBufferWord(
-                    from: splitBufferContent(last.token).token,
-                    to: splitBufferContent(replacement).token
+                    from: phraseWord(last.token),
+                    to: phraseWord(replacement)
                 )
                 let transaction = await buildManualTransaction(
                     original: last.token,
@@ -2081,6 +2091,7 @@ public final class EventMonitor {
                 ?? InputSessionSeed(
                     typedToken: Self.trailingWord(of: textBeforeCaret),
                     phraseContext: "",
+                    phraseEndsLine: false,
                     sourceApp: snapshot.bundleId,
                     snapshotRevision: snapshot.revision
                 )
@@ -2513,17 +2524,12 @@ public final class EventMonitor {
             return "too_late"
         }
 
-        guard let word = Self.blindReplayWord(original: expectedText, replacement: replacement) else {
-            return "not_a_word"
-        }
-        // A one-letter Russian word is only corrected on its own where the engine has
-        // a reason ("Прочитай b" → "Прочитай и", "Привет. Z" → "Привет. Я"), under the
-        // default length limit.
-        let minimumLetters = Self.isOneLetterRussianWord(original: word, replacement: replacement)
-            ? 1
-            : max(1, settings.minAutoCorrectWordLength)
-        guard word.count >= minimumLetters, word.count <= 18 else {
-            return "word_length"
+        if let refusal = Self.blindReplayWordRefusal(
+            original: expectedText,
+            replacement: replacement,
+            minimumWordLength: settings.minAutoCorrectWordLength
+        ) {
+            return refusal
         }
 
         let threshold = CorrectionDecisionPolicy.blindAutoApplyThreshold(
@@ -2534,6 +2540,31 @@ public final class EventMonitor {
             return "confidence"
         }
 
+        return nil
+    }
+
+    /// Why `original` isn't a word that may be retyped blind, or nil if it is one.
+    nonisolated static func blindReplayWordRefusal(
+        original: String,
+        replacement: String,
+        minimumWordLength: Int
+    ) -> String? {
+        // An emoticon is no word, but is only corrected on an exact match ("Ж-)" → ":-)").
+        if WrongLayoutShorthand.isEmoticon(replacement) {
+            return nil
+        }
+        guard let word = blindReplayWord(original: original, replacement: replacement) else {
+            return "not_a_word"
+        }
+        // A one-letter Russian word is only corrected on its own where the engine has
+        // a reason ("Прочитай b" → "Прочитай и", "Привет. Z" → "Привет. Я"), under the
+        // default length limit.
+        let minimumLetters = isOneLetterRussianWord(original: word, replacement: replacement)
+            ? 1
+            : max(1, minimumWordLength)
+        guard word.count >= minimumLetters, word.count <= 18 else {
+            return "word_length"
+        }
         return nil
     }
 
@@ -2642,6 +2673,7 @@ public final class EventMonitor {
         inputSession.typedToken = ""
         if clearPhraseContext {
             inputSession.phraseContext = ""
+            inputSession.phraseEndsLine = false
         }
         inputSession.charactersAfterPhrase = nil
         // What Backspace erases after the caret moved is unknown.
@@ -2769,6 +2801,7 @@ public final class EventMonitor {
         inputSession.typedToken = ""
         if clearPhraseContext {
             inputSession.phraseContext = ""
+            inputSession.phraseEndsLine = false
         }
         inputSession.charactersAfterPhrase = nil
         // What Backspace erases after the caret moved is unknown.
@@ -2806,7 +2839,7 @@ public final class EventMonitor {
         guard !normalized.isEmpty else { return }
 
         if lastCommittedToken?.token != token {
-            updatePhraseBuffer(with: normalized)
+            updatePhraseBuffer(with: phraseWord(token), separator: separator)
         }
 
         // The word as typed, quote and all: the hotkey converts what is in the field.
@@ -2833,8 +2866,10 @@ public final class EventMonitor {
         inputSession.typedToken = seed.typedToken
         if clearPhraseContext {
             inputSession.phraseContext = ""
+            inputSession.phraseEndsLine = false
         } else if !keepPhraseContext {
             inputSession.phraseContext = seed.phraseContext
+            inputSession.phraseEndsLine = seed.phraseEndsLine
         }
         if !keepPhraseContext {
             inputSession.charactersAfterPhrase = nil
@@ -3039,8 +3074,8 @@ public final class EventMonitor {
             return
         }
 
-        let oldWord = splitBufferContent(pending.suggestion.original).token
-        let newWord = splitBufferContent(pending.suggestion.replacement).token
+        let oldWord = phraseWord(pending.suggestion.original)
+        let newWord = phraseWord(pending.suggestion.replacement)
         if !oldWord.isEmpty, !newWord.isEmpty {
             replaceLastPhraseBufferWord(from: oldWord, to: newWord)
         }
@@ -3064,7 +3099,26 @@ public final class EventMonitor {
         inputSession.phraseContext = updated.joined(separator: " ")
     }
 
-    private func updatePhraseBuffer(with word: String) {
+    /// The word as the phrase keeps it: without the punctuation around it, except what
+    /// ends a sentence. "Привет! Z" is "Привет! Я", and without the "!" the "Z" was a
+    /// capital inside a sentence ("план B").
+    private func phraseWord(_ token: String) -> String {
+        let parts = splitBufferContent(token)
+        guard !parts.token.isEmpty,
+              let end = parts.trailing.lastIndex(where: CorrectionEngine.sentenceEndings.contains) else {
+            return parts.token
+        }
+        return parts.token + parts.trailing[...end]
+    }
+
+    private func updatePhraseBuffer(with word: String, separator: String) {
+        // A list mark ("- Z") leaves the line at its start.
+        if word.contains(where: { $0.isLetter || $0.isNumber }) {
+            inputSession.phraseEndsLine = false
+        }
+        if separator.contains(where: \.isNewline) {
+            inputSession.phraseEndsLine = true
+        }
         guard !word.isEmpty else { return }
 
         if inputSession.phraseContext.isEmpty {

@@ -412,6 +412,24 @@ final class LaggingHostRegressionTests: XCTestCase {
         XCTAssertEqual(seed?.phraseContext, "Hello Anya, You can")
     }
 
+    // MARK: "Z" on a new line, after a click
+
+    func testSeedKnowsTheLineIsEmpty() {
+        for (text, startsLine) in [
+            ("Привет\n", true), ("Привет\n\n", true), ("Привет\n- ", true), ("Привет\nZ", true),
+            ("Привет ", false), ("Привет\nплан ", false), ("Привет\nплан B", false), ("", false)
+        ] {
+            let seed = FocusedTextContextService.sessionSeed(from: snapshot(text))
+            XCTAssertEqual(seed.phraseEndsLine, startsLine, text.debugDescription)
+        }
+    }
+
+    func testSeedKeepsTheWordBeingTypedOutOfThePhrase() {
+        let seed = FocusedTextContextService.sessionSeed(from: snapshot("Привет. Z"))
+        XCTAssertEqual(seed.typedToken, "Z")
+        XCTAssertEqual(seed.phraseContext, "Привет.")
+    }
+
     // MARK: The session's text differs from the field's further back
 
     // From two Slack reports: after a paste, the session took the pasted text and the
