@@ -1694,7 +1694,7 @@ def main():
             run_input_expected_category("issue_8_emoji_unicode", "ISSUE #8: Emoji Unicode")
 
         if not categories or "early" in categories or "early_switch" in categories:
-            run_input_expected_category("early_switch", "EARLY LAYOUT SWITCHING (Ticket 34)")
+            run_input_expected_category("early_switch", "UNFINISHED WORDS")
         
         if not categories or "backspace" in categories or "backspace_safety" in categories:
             run_input_expected_category("backspace_safety", "BACKSPACE SAFETY (Ticket 62)")

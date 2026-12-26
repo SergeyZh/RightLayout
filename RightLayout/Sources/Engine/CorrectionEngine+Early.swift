@@ -72,11 +72,13 @@ extension CorrectionEngine {
     ///
     /// `planned` is the usual check of the whole word as typed (`original`). If it agrees,
     /// or the word is no word of the layout it was typed in, `shown` stays; otherwise the
-    /// word goes back to `original`.
+    /// word goes back to `original`. `tail`, typed after the user switched the layout by
+    /// hand, follows either as it is; `planned` is then the check of what comes before it.
     func settleEarlyCorrection(
         _ early: EarlyCorrection,
         original: String,
         shown: String,
+        tail: String = "",
         planned: PlannedCorrection,
         bundleId: String?
     ) async -> PlannedCorrection {
@@ -91,6 +93,8 @@ extension CorrectionEngine {
         // Made for the typed word, which isn't in the field any more.
         pendingSuggestion = nil
 
+        let original = original + tail
+        let shown = shown + tail
         let outcome = stays ? shown : original
         var transaction: CorrectionTransaction?
         if stays, let hypothesis = early.hypothesis {
@@ -125,7 +129,8 @@ extension CorrectionEngine {
             transaction: transaction,
             transliterationSuggestion: nil,
             confidence: planned.result.confidence,
-            targetLanguage: stays ? early.target : early.source,
+            // With a tail, the layout is already the one the user chose.
+            targetLanguage: tail.isEmpty ? (stays ? early.target : early.source) : nil,
             evidence: planned.result.evidence
         )
         let candidate = CorrectionCandidate(

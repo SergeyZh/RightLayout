@@ -86,7 +86,7 @@ final class PrecedenceRegressionTests: XCTestCase {
         // We need to bypass Bundle loading for Models if running in test bundle?
         // Ah, ConfidenceRouter uses internal init.
         // And ConfidenceRouter loads models internally.
-        // WE KNOW ConfidenceRouter loads models correctly in EarlyLayoutSwitchingTests!
+        // WE KNOW ConfidenceRouter loads models correctly in EarlyCorrectionTests!
         // So standard init is fine.
         
         let router = ConfidenceRouter(settings: settings)

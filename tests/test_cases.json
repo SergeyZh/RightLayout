@@ -1524,7 +1524,7 @@
     ]
   },
   "early_switch": {
-    "description": "Mid-word rapid layout switching (Ticket 34)",
+    "description": "Words corrected while they are typed",
     "cases": [
       {
         "input": "ghb",

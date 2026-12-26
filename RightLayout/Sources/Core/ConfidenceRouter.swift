@@ -979,17 +979,25 @@ actor ConfidenceRouter {
     /// on after it was corrected stays unless it sounds more like the language it was typed
     /// in: "ghbdtndtyrb" is Russian all the same, "jwt" and "bcrypt" are not.
     func keepsEarlyCorrection(_ early: EarlyCorrection, original: String, shown: String) -> Bool {
-        if BuiltinLexicon.contains(shown, language: early.target),
-           !BuiltinLexicon.contains(original, language: early.source) {
+        // Marks at the end can be letters of the other layout: "are." is "фкую".
+        let endMarks = shown.reversed().prefix { !$0.isLetter }.count
+        let originalWord = String(original.dropLast(endMarks))
+        let shownWord = String(shown.dropLast(endMarks))
+        if BuiltinLexicon.contains(shownWord, language: early.target),
+           !BuiltinLexicon.contains(originalWord, language: early.source) {
             return true
         }
-        if wordValidator.confidence(for: original, language: early.source) >= thresholds.targetWordMin {
+        // A word ended by a mark has no more marks before it: "dct[/" is "всех.", not "dct".
+        let hasLettersTypedAsMarks = endMarks > 0 && zip(originalWord, shownWord).contains { !$0.isLetter && $1.isLetter }
+        if !hasLettersTypedAsMarks,
+           wordValidator.confidence(for: originalWord, language: early.source) >= thresholds.targetWordMin {
             return false
         }
-        if wordValidator.confidence(for: shown, language: early.target) >= thresholds.targetWordMin {
+        if wordValidator.confidence(for: shownWord, language: early.target) >= thresholds.targetWordMin {
             return true
         }
-        guard shown.filter(\.isLetter).count > early.converted.count else { return false }
+        // "jwt." didn't go on: its dot is only a letter in the other layout.
+        guard min(shown.filter(\.isLetter).count, original.filter(\.isLetter).count) > early.converted.count else { return false }
         return scoreWithNgramNormalized(shown, language: early.target)
             >= scoreWithNgramNormalized(original, language: early.source)
     }
