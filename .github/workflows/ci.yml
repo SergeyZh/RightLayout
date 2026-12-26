@@ -40,11 +40,20 @@ jobs:
           done
           echo "No passed run of tree $tree"
 
-  build-and-test:
+  select-runner:
     needs: already-tested
-    # Also runs when the lookup is skipped (pull requests) or fails.
+    if: >-
+      !cancelled() && needs.already-tested.outputs.commit == '' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    uses: ./.github/workflows/select-macos-runner.yml
+    secrets:
+      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+
+  build-and-test:
+    needs: [already-tested, select-runner]
+    # Also runs when either lookup is skipped or fails.
     if: ${{ !cancelled() && needs.already-tested.outputs.commit == '' }}
-    runs-on: macos-26
+    runs-on: ${{ fromJSON(needs.select-runner.outputs.labels || '["macos-26"]') }}
     timeout-minutes: 30
 
     steps:
@@ -63,8 +72,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          key: spm-${{ runner.os }}-xcode-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-xcode-${{ steps.toolchain.outputs.xcode }}-
+          key: spm-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          restore-keys: spm-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.toolchain.outputs.xcode }}-
 
       - name: Build
         run: swift build
