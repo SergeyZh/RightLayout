@@ -621,6 +621,10 @@ private struct ParameterRow: View {
             return "\(Int((value * 100).rounded()))%"
         case .seconds:
             return UIStrings.format("%.1f s", value)
+        case .letters:
+            return "\(Int(value.rounded()))"
+        case .times:
+            return "\(Int(value.rounded()))×"
         }
     }
 }

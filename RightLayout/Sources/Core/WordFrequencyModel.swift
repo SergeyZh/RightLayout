@@ -96,6 +96,11 @@ struct WordFrequencyModel: Sendable {
         return Double(v * invMaxLogCount)
     }
 
+    /// The same words, for looking up how common a start of a word is.
+    func prefixIndex() -> WordPrefixIndex {
+        WordPrefixIndex(counts: logCountByWord.mapValues { Double(expm1($0)) })
+    }
+
     func contains(_ word: String) -> Bool {
         guard DecisionPipeline.isEnabled(.frequencyDictionaries) else { return false }
         return logCountByWord[word.lowercased()] != nil

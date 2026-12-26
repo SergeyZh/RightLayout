@@ -95,16 +95,31 @@ enum DecisionPlayground {
             }
             probe.append(step: .autoCorrectionOn, effect: .checked, note: .autoCorrectionOnHere, arguments: [])
             let phrase = words.map(\.shown).joined(separator: " ")
-            let planned = await DecisionProbe.$current.withValue(probe) {
-                await engine.planCorrection(token, phraseBuffer: phrase, editingEnvironment: environment)
+            let early = await earlyCorrection(of: token, engine: engine, phrase: phrase, app: app, settings: settings, probe: probe)
+            // What the keys of the whole word give once the layout is switched.
+            let earlyShown: String?
+            if let early {
+                let layouts = await engine.settings.activeLayouts
+                let rest = String(token.dropFirst(early.typed.count))
+                earlyShown = early.converted
+                    + (LayoutMapper.shared.convert(rest, from: early.source, to: early.target, activeLayouts: layouts) ?? rest)
+            } else {
+                earlyShown = nil
             }
+            let planned = await DecisionProbe.$current.withValue(probe) {
+                let planned = await engine.planCorrection(token, phraseBuffer: phrase, editingEnvironment: environment)
+                guard let early, let earlyShown else { return planned }
+                return await engine.settleEarlyCorrection(early, original: token, shown: earlyShown, planned: planned, bundleId: nil)
+            }
+            let staysEarly = earlyShown != nil && planned.result.corrected == earlyShown
 
             var shown = token
             var outcome: PlaygroundWord.Outcome
             switch planned.plan {
             case .autoReplace(let candidate):
                 shown = candidate.replacement
-                outcome = .replace
+                // A word put back as it was typed.
+                outcome = shown == token ? .leave : .replace
             case .hint:
                 outcome = probe.riskPolicy == .holdForHotkey ? .hotkeyOnly : .suggest
             case .none, .manualCycle:
@@ -126,7 +141,7 @@ enum DecisionPlayground {
                     shown = corrected
                     outcome = .replace
                     proposed = nil
-                } else if outcome != .replace {
+                } else if outcome != .replace || staysEarly {
                     probe.append(step: .holdEnter, effect: .checked, note: .nothingBeforeSending, arguments: [])
                 }
             }
@@ -158,10 +173,13 @@ enum DecisionPlayground {
             if outcome == .replace {
                 // Held, the Enter isn't typed yet; otherwise it already ended the line.
                 let separator = isLast && endsWithEnter ? (holdsEnter ? "" : "\n") : " "
+                // Corrected early, only the start of the word was replaced; the word before
+                // it is still replaced at the end, together with this one.
+                let startOnly = staysEarly && previousChange == nil ? early : nil
                 let applied = describeReplacing(
-                    typed: token,
-                    replacement: shown,
-                    separator: separator,
+                    typed: startOnly?.typed ?? (staysEarly ? shown : token),
+                    replacement: startOnly?.converted ?? shown,
+                    separator: startOnly == nil ? separator : "",
                     previousChange: previousChange,
                     confidence: planned.result.confidence,
                     targetLanguage: planned.result.targetLanguage,
@@ -178,7 +196,7 @@ enum DecisionPlayground {
                     if holdsEnter {
                         probe.append(step: .holdEnter, effect: .checked, note: .enterSentUnchanged, arguments: [])
                     }
-                } else if holdsEnter {
+                } else if holdsEnter, !staysEarly || previousChange != nil {
                     // EventMonitor.finishHeldEnter: a replaced word keeps its Enter.
                     probe.append(step: .holdEnter, effect: .contributed, note: .enterHeld, arguments: [])
                 }
@@ -209,6 +227,46 @@ enum DecisionPlayground {
             )
         }
         return words
+    }
+
+    /// The start of `token` the event monitor would correct before the word is finished
+    /// (`EventMonitor.startEarlyCorrection`), if any.
+    private static func earlyCorrection(
+        of token: String,
+        engine: CorrectionEngine,
+        phrase: String,
+        app: PlaygroundApp,
+        settings: PlaygroundApplySettings,
+        probe: DecisionProbe
+    ) async -> EarlyCorrection? {
+        guard DecisionPipeline.isEnabled(.earlyCorrection) else { return nil }
+        guard app.environment == .accessibility else {
+            probe.append(step: .earlyCorrection, effect: .checked, note: .earlyNeedsText, arguments: [])
+            return nil
+        }
+        guard settings.switchesLayout else {
+            probe.append(step: .earlyCorrection, effect: .checked, note: .earlyNeedsLayoutSwitch, arguments: [])
+            return nil
+        }
+        guard let early = EarlyCorrectionRule.shared.firstCorrection(
+            in: token,
+            languages: await engine.settings.enabledLanguages,
+            activeLayouts: await engine.settings.activeLayouts
+        ) else {
+            probe.append(step: .earlyCorrection, effect: .checked, note: .earlyUnsure, arguments: [])
+            return nil
+        }
+        guard await engine.planEarlyCorrection(early, phraseBuffer: phrase, bundleId: nil) != nil else {
+            probe.append(step: .earlyCorrection, effect: .rejected, note: .earlyNotAllowed, arguments: [early.typed])
+            return nil
+        }
+        probe.append(
+            step: .earlyCorrection,
+            effect: .contributed,
+            note: .earlyFound,
+            arguments: [early.typed, early.converted, String(Int(early.likelihood.rounded()))]
+        )
+        return early
     }
 
     /// Tells the probe how the event monitor would put `replacement` in place of `typed`

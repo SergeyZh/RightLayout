@@ -8,6 +8,7 @@ enum DecisionStep: String, CaseIterable, Sendable {
     case systemSpellChecker
     case trigramModel
     case autoCorrectionOn
+    case earlyCorrection
     case holdEnter
     case zeroInterference
     case abbreviations
@@ -74,6 +75,15 @@ enum ProbeNote: String, CaseIterable, Sendable {
     // End of a word
     case autoCorrectionOff = "Auto-correction is off: the word stays as typed, and the hotkey still converts it"
     case autoCorrectionOnHere = "Auto-correction is on, and this app isn't excluded"
+
+    // While the word is typed
+    case earlyFound = "From \"%@\" on: \"%@\" is %@ times likelier, corrected before the word is finished"
+    case earlyUnsure = "No start of the word is surely from another layout: left for its end"
+    case earlyNotAllowed = "\"%@\" is left for the end of the word: a rule, the correction style or learning"
+    case earlyNeedsText = "Only where the app's text can be read back: left for the end of the word"
+    case earlyNeedsLayoutSwitch = "Needs the layout to be switched: left for the end of the word"
+    case earlyStays = "The whole word: \"%@\" stays"
+    case earlyGoesBack = "The whole word is \"%@\" after all: put back as typed"
 
     // Before routing
     case internationalTerm = "An international term: left as typed"

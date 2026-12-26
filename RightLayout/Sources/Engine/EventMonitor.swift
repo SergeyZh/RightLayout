@@ -56,6 +56,28 @@ public final class EventMonitor {
         let createdAt: Date
     }
 
+    /// What was done to the word being typed before it is finished. The first correction
+    /// attempt is the only one: the rest of the word is checked at its end.
+    private enum EarlyState {
+        case untouched
+        case corrected(EarlyRecord)
+        /// The user took the correction back; the word stays as they typed it.
+        case takenBack(EarlyRecord)
+        /// Left for the end of the word.
+        case leftForEnd
+    }
+
+    private struct EarlyRecord {
+        let correction: EarlyCorrection
+        let transaction: CorrectionTransaction
+
+        /// Whether `token` is the corrected word, typed on or typed again.
+        func covers(_ token: String) -> Bool {
+            let token = token.lowercased()
+            return token.hasPrefix(correction.typed.lowercased()) || token.hasPrefix(correction.converted.lowercased())
+        }
+    }
+
     private struct CommittedTransaction {
         let visibleText: String
         let timestamp: Date
@@ -148,6 +170,10 @@ public final class EventMonitor {
         DecisionPlaygroundFocus.isFocused
             && NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
     }
+    private var earlyState = EarlyState.untouched
+    private var earlyTask: Task<Void, Never>?
+    /// Set once the word lists are ready; until then words are corrected at their end.
+    private var earlyRule: EarlyCorrectionRule?
     private var lastCorrectionTrackingId: UUID?
     /// How many characters before the caret reach back to the start of the word last
     /// corrected automatically; Backspace undoes the correction once it erased them all.
@@ -235,6 +261,8 @@ public final class EventMonitor {
     package var phraseContextForTesting: String { inputSession.phraseContext }
     /// What the session takes as just typed before the caret (for tests).
     package var locallyTypedTailForTesting: String? { locallyTypedTail() }
+    /// Stands in for switching the Mac's input source (for tests).
+    package var layoutSwitchForTesting: ((Language) -> Void)?
     /// The app being typed in, as if it had just been activated (for tests).
     package var activeAppForTesting: String {
         get { lastActiveApp }
@@ -389,8 +417,16 @@ public final class EventMonitor {
         eventTap != nil
     }
 
+    /// Readies the correction of words while they are typed.
+    package func prepareEarlyCorrection() async {
+        earlyRule = await Task.detached(priority: .utility) { EarlyCorrectionRule.shared }.value
+    }
+
     package func start() async {
         guard eventTap == nil else { return }
+        if earlyRule == nil {
+            Task { await prepareEarlyCorrection() }
+        }
 
         // Only keyboard events go through the active tap: every event it receives is held
         // until the callback returns. Mouse and scroll events are observed passively below
@@ -720,6 +756,7 @@ public final class EventMonitor {
         if isWordBoundaryTrigger(chars) {
             let token = inputSession.typedToken
             inputSession.typedToken = ""
+            let early = endEarlyState()
             boundaryGeneration &+= 1
             bumpSessionMutation(at: now)
             lastKeyTime = now
@@ -748,7 +785,8 @@ public final class EventMonitor {
                     proxy: proxy,
                     expectedMutationSeq: expectedMutationSeq,
                     boundaryGeneration: generation,
-                    latencies: latencies
+                    latencies: latencies,
+                    early: early
                 )
             }
             return Unmanaged.passUnretained(event)
@@ -776,6 +814,7 @@ public final class EventMonitor {
         lastKeyTime = now
 
         Task { await engine.resetCycling() }
+        startEarlyCorrection(proxy: proxy)
 
         return Unmanaged.passUnretained(event)
     }
@@ -935,6 +974,7 @@ public final class EventMonitor {
 
         let token = inputSession.typedToken
         inputSession.typedToken = ""
+        let early = endEarlyState()
         boundaryGeneration &+= 1
         bumpSessionMutation(at: now)
         lastKeyTime = now
@@ -955,7 +995,8 @@ public final class EventMonitor {
                 expectedMutationSeq: expectedMutationSeq,
                 boundaryGeneration: generation,
                 latencies: latencies,
-                heldEnterId: id
+                heldEnterId: id,
+                early: early
             )
             finishHeldEnter(id: id, replaced: replaced)
         }
@@ -1021,7 +1062,16 @@ public final class EventMonitor {
         if !inputSession.typedToken.isEmpty {
             inputSession.typedToken.removeLast()
             bumpSessionMutation(at: timeProvider.now)
+            if inputSession.typedToken.isEmpty {
+                switch earlyState {
+                case .corrected(let record): earlyState = .takenBack(record)
+                case .leftForEnd: earlyState = .untouched
+                case .untouched, .takenBack: break
+                }
+            }
         } else {
+            // Erasing further than the word: the text is typed anew.
+            earlyState = .untouched
             erasePhraseContextCharacter()
             // It may be the line break that is erased.
             inputSession.phraseEndsLine = false
@@ -1087,8 +1137,10 @@ public final class EventMonitor {
         expectedMutationSeq: UInt64,
         boundaryGeneration generation: UInt64,
         latencies: [TimeInterval],
-        heldEnterId: UInt64? = nil
+        heldEnterId: UInt64? = nil,
+        early: EarlyState = .untouched
     ) async -> Bool {
+        var token = token
         boundaryTasksInFlight += 1
         defer { boundaryTasksInFlight -= 1 }
 
@@ -1146,6 +1198,31 @@ public final class EventMonitor {
             keepCommittedWordAsTyped(token: token, separator: separator)
             return false
         }
+        if case .takenBack(let record) = early, record.covers(token) {
+            keepCommittedWordAsTyped(token: token, separator: separator)
+            return false
+        }
+
+        var earlyWord: (record: EarlyRecord, original: String, shown: String)?
+        if case .corrected(let record) = early {
+            // The whole word takes over from its start.
+            if lastCorrectionTrackingId == record.transaction.id {
+                lastCorrectionTrackingId = nil
+                correctionErase = nil
+            }
+            await engine.forgetEarlyCorrection(record.transaction.id)
+            let word = Self.finishedEarlyWord(token, correction: record.correction, activeLayouts: settings.activeLayouts)
+            earlyWord = (record, word.original, word.shown)
+            // The field decides whether letters typed after the switch came in the old layout.
+            if canVerifyText {
+                token = await earlyWordInField(
+                    typed: token,
+                    shown: word.shown,
+                    correction: record.correction,
+                    generation: generation
+                )
+            }
+        }
 
         if let acceptedId = lastCorrectionTrackingId {
             await engine.acceptTransactionIfTracked(acceptedId)
@@ -1163,12 +1240,21 @@ public final class EventMonitor {
         let startsLine = inputSession.phraseEndsLine
             || lastCommittedToken?.separator.contains(where: \.isNewline) == true
         var planned = await engine.planCorrection(
-            token,
+            earlyWord?.original ?? token,
             phraseBuffer: inputSession.phraseContext + (startsLine ? "\n" : ""),
             expectedLayout: currentLanguage,
             latencies: latencies,
             editingEnvironment: editingEnvironment
         )
+        if let earlyWord {
+            planned = await engine.settleEarlyCorrection(
+                earlyWord.record.correction,
+                original: earlyWord.original,
+                shown: earlyWord.shown,
+                planned: planned,
+                bundleId: appBundleId
+            )
+        }
         trace.log(
             .planReady,
             fields: [
@@ -1229,6 +1315,8 @@ public final class EventMonitor {
         let previousCommitted = recentCommittedTokenContext()
         let fallbackCascade: (original: String, replacement: String)?
         if !typedSinceBoundary,
+           // A word put back as it was typed is no correction.
+           earlyWord == nil || outputToken == earlyWord?.shown,
            planned.result.pendingCorrection == nil,
            case .autoReplace = planned.plan,
            editingEnvironment == .accessibility,
@@ -1343,6 +1431,20 @@ public final class EventMonitor {
         }
 
         switch planned.plan {
+        case .autoReplace(let candidate) where earlyWord != nil && candidate.replacement == token:
+            // Corrected while it was typed: the field already shows it.
+            lastCommittedToken = CommittedTokenContext(token: token, separator: separator)
+            updatePhraseBuffer(with: phraseWord(token), separator: separator)
+            setTransliterationHint(nil, separator: separator, commitRevision: expectedMutationSeq)
+            if let transaction = candidate.transaction {
+                await commit(transaction.committed(
+                    sessionEpoch: inputSession.sessionEpoch,
+                    mutationSequence: inputSession.mutationSeq,
+                    strategy: earlyWord?.record.transaction.strategy ?? .noOp,
+                    verifiedContext: nil
+                ))
+                backspaceReportedForId = nil
+            }
         case .autoReplace(let candidate):
             beginHoldingUserKeys()
             defer { endHoldingUserKeys() }
@@ -1514,6 +1616,232 @@ public final class EventMonitor {
         return false
     }
 
+    // MARK: Correcting a word while it is typed
+
+    /// Ends the word being typed, for what was done to it early.
+    private func endEarlyState() -> EarlyState {
+        defer { earlyState = .untouched }
+        return earlyState
+    }
+
+    /// Called for every letter, from the event tap: starts correcting the word being typed
+    /// once its start is surely from another layout ("ghb" is "при").
+    ///
+    /// The keys that follow are held from this moment, so none of them can land in the
+    /// text being replaced or in the old layout.
+    private func startEarlyCorrection(proxy: CGEventTapProxy) {
+        guard case .untouched = earlyState, let earlyRule,
+              settings.isEnabled, settings.autoSwitchLayout, settings.behaviorPreset != .conservative,
+              // The end of the previous word is still being decided or replaced.
+              boundaryTasksInFlight == 0, activeSyntheticTransactions == 0,
+              !HostRuntimeProfile.isTerminalBundleId(isSyntheticHost ? lastActiveApp : activeAppBundleId),
+              let correction = earlyRule.correction(
+                  for: inputSession.typedToken,
+                  languages: settings.enabledLanguages,
+                  activeLayouts: settings.activeLayouts
+              ) else {
+            return
+        }
+        beginHoldingUserKeys()
+        guard userKeyHoldStartedAt != nil else {
+            endHoldingUserKeys()
+            return
+        }
+        earlyState = .leftForEnd
+        earlyTask = Task { @MainActor in
+            await applyEarlyCorrection(correction, proxy: proxy)
+            endHoldingUserKeys()
+        }
+    }
+
+    /// Replaces the start of the word being typed and switches the layout, only where the
+    /// app's text can be read before and after: a lost Backspace in the middle of a word
+    /// would go unnoticed. Anything unexpected leaves the word for its end.
+    private func applyEarlyCorrection(_ correction: EarlyCorrection, proxy: CGEventTapProxy) async {
+        let mutationSeq = inputSession.mutationSeq
+        let sessionEpoch = inputSession.sessionEpoch
+        let focusedCapabilities = textContextService.resolveFocusedElementCapabilities()
+        let bundleId = focusedCapabilities?.bundleId ?? lastActiveApp
+        let hostProfile = currentHostRuntimeProfile(bundleId: bundleId, capabilities: focusedCapabilities?.capabilities)
+        guard isSyntheticHost || hostProfile.editingEnvironment == .accessibility,
+              isSyntheticHost || focusedCapabilities?.capabilities.supportsFullTextRead == true,
+              isSyntheticHost || InputSourceManager.shared.enabledKeyboardLanguages().contains(correction.target),
+              let transaction = await engine.planEarlyCorrection(
+                  correction,
+                  phraseBuffer: inputSession.phraseContext,
+                  bundleId: isSyntheticHost ? lastActiveApp : bundleId
+              ) else {
+            return
+        }
+        guard let context = await earlyVerification(of: correction.typed, mutationSeq: mutationSeq),
+              mutationSeq == inputSession.mutationSeq else {
+            trace.log(
+                .replacementSkipped,
+                fields: ["token": correction.typed, "replacement": correction.converted, "reason": "early_verification_failed"]
+            )
+            await engine.resetCycling()
+            return
+        }
+
+        let layoutBeforeSwitch = InputSourceManager.shared.currentLayoutId()
+        switchInputSourceIfNeeded(to: correction.target, transactionId: transaction.id)
+        let applied = await performReplacement(
+            intent: .autoCorrection,
+            expectedOriginal: context.verifiedText,
+            replacement: correction.converted,
+            verifiedContext: context,
+            allowClipboardFallback: false,
+            allowEventReplayFallback: false,
+            currentVisibleText: context.verifiedText,
+            hostRuntimeProfile: hostProfile,
+            proxy: proxy
+        )
+        // Read again after a failure, the field may show the correction after all.
+        guard applied != nil || inputSession.typedToken == correction.converted else {
+            revertInputSource(to: layoutBeforeSwitch)
+            await engine.resetCycling()
+            return
+        }
+
+        let committed = transaction.committed(
+            sessionEpoch: inputSession.sessionEpoch,
+            mutationSequence: inputSession.mutationSeq,
+            strategy: applied?.strategy ?? .noOp,
+            verifiedContext: context
+        )
+        // The user went on typing after the previous word's correction.
+        if let acceptedId = lastCorrectionTrackingId {
+            await engine.acceptTransactionIfTracked(acceptedId)
+        }
+        await engine.trackEarlyCorrection(committed)
+        // A click or a change of focus meanwhile left the word.
+        guard sessionEpoch == inputSession.sessionEpoch, !inputSession.typedToken.isEmpty else { return }
+        earlyState = .corrected(EarlyRecord(correction: correction, transaction: committed))
+        lastCorrectionTrackingId = committed.id
+        lastCorrectionTime = timeProvider.now
+        backspaceReportedForId = nil
+        correctionErase = (committed.id, inputSession.typedToken.count)
+    }
+
+    private func earlyVerification(of typed: String, mutationSeq: UInt64) async -> VerifiedEditContext? {
+        if isSyntheticHost { return syntheticVerifiedContext(for: typed) }
+        for attempt in 0..<(Self.boundaryVerificationAttempts + Self.laggingHostRetries) {
+            if attempt > 0 {
+                let isPastUsualWindow = attempt >= Self.boundaryVerificationAttempts
+                try? await Task.sleep(nanoseconds: isPastUsualWindow ? Self.laggingHostRetryDelay : Self.boundaryVerificationRetryDelay)
+            }
+            guard mutationSeq == inputSession.mutationSeq,
+                  let snapshot = textContextService.snapshotFocusedText() else { return nil }
+            switch Self.earlyFieldCheck(typed, in: snapshot) {
+            case .ready(let context):
+                inputSession.lastVerifiedSnapshot = context.snapshot
+                return context
+            case .behind:
+                continue
+            case .different:
+                // Maybe further behind than shows.
+                guard attempt < Self.boundaryVerificationAttempts else { return nil }
+            case .refused:
+                return nil
+            }
+        }
+        return nil
+    }
+
+    enum EarlyFieldCheck {
+        case ready(VerifiedEditContext)
+        /// The field doesn't show the last keys yet.
+        case behind
+        /// Something else is before the caret.
+        case different
+        case refused
+    }
+
+    /// Whether the start of the word being typed can be replaced in the field: it must be
+    /// right before the caret, and with no letters around it. Letters before it make it
+    /// the end of a word, letters after it an insertion into one.
+    nonisolated static func earlyFieldCheck(_ typed: String, in snapshot: FocusedTextSnapshot) -> EarlyFieldCheck {
+        guard snapshot.selectedRange.length == 0 else { return .refused }
+        guard case .verified(let context) = FocusedTextContextService.verifyExpectedSuffix(typed, in: snapshot) else {
+            return FocusedTextContextService.lagsBehind(snapshot, typedTail: typed) ? .behind : .different
+        }
+        guard !continuesWordBefore(context) else { return .refused }
+        let after = (context.snapshot.fullText as NSString).substring(from: NSMaxRange(context.verifiedRange))
+        guard after.first.map({ $0.isLetter || $0.isNumber }) != true else { return .refused }
+        return .ready(context)
+    }
+
+    /// The finished word that was corrected while it was typed: as the keys give it in the
+    /// layout it was started in, and in the one it was corrected to. `token` can have
+    /// letters of the old layout after the corrected start: a held key, or an app that
+    /// picked the switch up late.
+    nonisolated static func finishedEarlyWord(
+        _ token: String,
+        correction: EarlyCorrection,
+        activeLayouts: [String: String]
+    ) -> (original: String, shown: String) {
+        let shown = convertLettersTypedAfterSwitch(
+            token,
+            from: correction.source,
+            to: correction.target,
+            activeLayouts: activeLayouts
+        )
+        let isUnchangedStart = shown.hasPrefix(correction.converted)
+        let rest = isUnchangedStart ? String(shown.dropFirst(correction.converted.count)) : shown
+        let typedRest = rest.isEmpty
+            ? rest
+            : LayoutMapper.shared.convert(rest, from: correction.target, to: correction.source, activeLayouts: activeLayouts) ?? rest
+        return ((isUnchangedStart ? correction.typed : "") + typedRest, shown)
+    }
+
+    /// The finished word as the field has it: `shown`, or with letters of the old layout
+    /// in it. `typed`, what the keys gave, if neither can be found.
+    private func earlyWordInField(
+        typed: String,
+        shown: String,
+        correction: EarlyCorrection,
+        generation: UInt64
+    ) async -> String {
+        if isSyntheticHost { return typed }
+        for attempt in 0..<Self.boundaryVerificationAttempts {
+            if attempt > 0 {
+                try? await Task.sleep(nanoseconds: Self.boundaryVerificationRetryDelay)
+            }
+            guard generation == boundaryGeneration, let snapshot = textContextService.snapshotFocusedText() else { break }
+            if let word = Self.earlyWord(shown, in: snapshot, correction: correction, activeLayouts: settings.activeLayouts) {
+                return word
+            }
+        }
+        return typed
+    }
+
+    /// The last word before the caret that is `shown`, some of its letters maybe still in
+    /// the layout it was corrected from ("приdtn").
+    nonisolated static func earlyWord(
+        _ shown: String,
+        in snapshot: FocusedTextSnapshot,
+        correction: EarlyCorrection,
+        activeLayouts: [String: String]
+    ) -> String? {
+        let text = snapshot.fullText as NSString
+        guard snapshot.selectedRange.length == 0 else { return nil }
+        // The caret can be reported a few characters behind.
+        let end = min(text.length, snapshot.selectedRange.location + FocusedTextContextService.maxCaretLag)
+        let start = max(0, end - shown.utf16.count - 80)
+        return text.substring(with: NSRange(location: start, length: end - start))
+            .split(whereSeparator: \.isWhitespace)
+            .suffix(3)
+            .last { word in
+                convertLettersTypedAfterSwitch(
+                    String(word),
+                    from: correction.source,
+                    to: correction.target,
+                    activeLayouts: activeLayouts
+                ) == shown
+            }
+            .map(String.init)
+    }
+
     /// Converts characters typed after a boundary whose word is being auto-corrected.
     ///
     /// The first `charactersTypedBeforeSwitch` characters were typed before the layout
@@ -1584,6 +1912,10 @@ public final class EventMonitor {
     private func switchInputSourceIfNeeded(to language: Language?, transactionId: UUID? = nil) -> Bool {
         guard let language else { return false }
         guard settings.autoSwitchLayout else { return false }
+        if let layoutSwitchForTesting {
+            layoutSwitchForTesting(language)
+            return true
+        }
         trace.log(
             .layoutSwitchRequested,
             fields: [
@@ -1712,9 +2044,22 @@ public final class EventMonitor {
         }
     }
 
-    private func handleHotkeyPress() async {
+    func handleHotkeyPress() async {
         beginHoldingUserKeys()
         defer { endHoldingUserKeys() }
+        await earlyTask?.value
+        if !inputSession.typedToken.isEmpty {
+            // The user decides about this word now.
+            switch earlyState {
+            case .corrected(let record):
+                earlyState = .takenBack(record)
+                lastCorrectionTrackingId = nil
+                correctionErase = nil
+                await engine.reportNegativeFeedback(id: record.transaction.id, reason: .manualRevert)
+            case .untouched: earlyState = .leftForEnd
+            case .takenBack, .leftForEnd: break
+            }
+        }
         let bundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let focusedCapabilities = textContextService.resolveFocusedElementCapabilities()
         let hostProfile = currentHostRuntimeProfile(bundleId: bundleId, capabilities: focusedCapabilities?.capabilities)
@@ -2079,7 +2424,11 @@ public final class EventMonitor {
 
         // Blind hosts (and terminals, whose AX text is the screen buffer) can't seed the
         // session; reading them back would only cost time or mislead.
-        if hostRuntimeProfile.editingEnvironment == .accessibility,
+        if isSyntheticHost {
+            // Stands for a field that shows the replacement.
+            inputSession.typedToken = Self.trailingWord(of: replacement + unverifiedSuffix)
+            inputSession.lastVerifiedSnapshot = nil
+        } else if hostRuntimeProfile.editingEnvironment == .accessibility,
            let snapshot = textContextService.snapshotFocusedText() {
             // A field still catching up with the retyped text would make it the start of
             // the next word; the word being typed is then what follows its last separator.
@@ -2120,6 +2469,10 @@ public final class EventMonitor {
             strategy: editResult.strategy,
             verifiedContext: verifiedContext
         )
+        await commit(committed)
+    }
+
+    private func commit(_ committed: CorrectionTransaction) async {
         await engine.commitTransaction(committed)
         if committed.wasAutoApplied {
             lastCorrectionTrackingId = committed.id
@@ -2671,6 +3024,7 @@ public final class EventMonitor {
         inputSession.mutationSeq &+= 1
         boundaryGeneration &+= 1
         inputSession.typedToken = ""
+        earlyState = .untouched
         if clearPhraseContext {
             inputSession.phraseContext = ""
             inputSession.phraseEndsLine = false
@@ -2799,6 +3153,7 @@ public final class EventMonitor {
         inputSession.mutationSeq &+= 1
         boundaryGeneration &+= 1
         inputSession.typedToken = ""
+        earlyState = .untouched
         if clearPhraseContext {
             inputSession.phraseContext = ""
             inputSession.phraseEndsLine = false

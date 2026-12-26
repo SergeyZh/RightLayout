@@ -88,8 +88,8 @@ public struct ThresholdsConfig: Sendable {
         public let visibleAlternativesRound1: Int
         public let visibleAlternativesRound2: Int
         
-        // Ticket 34: Early Layout Switching
-        public let earlySwitchThreshold: Double
+        // Correcting a word while it is typed (EarlyCorrectionRule)
+        public let earlySwitchLikelihood: Double
         public let earlySwitchMinLength: Int
         
         // Ticket 71: CorrectionVerifierAgent thresholds
@@ -106,8 +106,7 @@ public struct ThresholdsConfig: Sendable {
             visibleAlternativesRound1 = c["visibleAlternativesRound1"] as? Int ?? 2
             visibleAlternativesRound2 = c["visibleAlternativesRound2"] as? Int ?? 3
             
-            // Ticket 34 Defaults
-            earlySwitchThreshold = c["earlySwitchThreshold"] as? Double ?? 0.95
+            earlySwitchLikelihood = c["earlySwitchLikelihood"] as? Double ?? 1000
             earlySwitchMinLength = c["earlySwitchMinLength"] as? Int ?? 3
             
             // Ticket 71 Defaults

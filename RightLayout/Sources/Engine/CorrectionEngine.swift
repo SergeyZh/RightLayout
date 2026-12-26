@@ -7,7 +7,8 @@ import os.log
 ///
 /// The implementation is split across multiple files:
 /// - `CorrectionEngine.swift`              – State, types, init, utilities (this file)
-/// - `CorrectionEngine+Decide.swift`       – `correctText`, `applyCorrection`, early correction
+/// - `CorrectionEngine+Decide.swift`       – `correctText`, `applyCorrection`
+/// - `CorrectionEngine+Early.swift`        – Correcting a word while it is typed
 /// - `CorrectionEngine+SmartCorrection.swift` – Split/whole/segment correction logic
 /// - `CorrectionEngine+Cycling.swift`      – Hotkey cycling, `correctLastWord`, `resetCycling`
 /// - `CorrectionEngine+Feedback.swift`     – Undo, retype detection, feedback, history

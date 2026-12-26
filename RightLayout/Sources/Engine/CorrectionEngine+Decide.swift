@@ -2,7 +2,7 @@ import Foundation
 import AppKit
 import os.log
 
-// MARK: - Core Decision Logic (correctText, applyCorrection, earlyCorrection)
+// MARK: - Core Decision Logic (correctText, applyCorrection)
 
 extension CorrectionEngine {
 
@@ -1458,55 +1458,6 @@ extension CorrectionEngine {
 
         guard let best else { return nil }
         return (best.replacement, best.targetLanguage, best.hypothesis)
-    }
-
-    // MARK: - Early Correction
-
-    func checkEarlyCorrection(_ text: String, bundleId: String? = nil) async -> String? {
-        guard await shouldCorrect(for: bundleId) else { return nil }
-        
-        if let decision = await router.checkEarlySwitch(token: text),
-           decision.layoutHypothesis.isAllowed(in: await settings.enabledLanguages) {
-             logger.info("🚀 CONFIRMED Early Switch: \(text) detected as \(decision.language.rawValue)")
-             
-             // Determine source layout from hypothesis
-             let source: Language
-             switch decision.layoutHypothesis {
-             case .ruFromEnLayout, .heFromEnLayout: source = .english
-             case .enFromRuLayout, .heFromRuLayout: source = .russian
-             case .enFromHeLayout, .ruFromHeLayout: source = .hebrew
-             default: source = .english
-             }
-             
-             // Apply correction using the single best hypothesis found by router
-             let activeLayouts = await settings.activeLayouts
-             let target = decision.language
-             
-             // Re-convert to get the string (router only returned decision, not string)
-               // Optimization: We could have router return string, but for now re-computing is cheap for 3 chars.
-                if let corrected = LayoutMapper.shared.convertBest(text, from: source, to: target, activeLayouts: activeLayouts) {
-                    // Early correction is by definition strong/verified, so we allow AutoApply
-                    let (_, _) = await applyCorrection(
-                        original: text,
-                        corrected: corrected,
-                        from: source,
-                        to: target,
-                        hypothesis: decision.layoutHypothesis,
-                        bundleId: bundleId,
-                        riskPolicy: .autoApply,
-                        switchInputSource: false
-                    )
-                    
-                    // Update sentence stats so subsequent words know the new context
-                 if sentenceDominantLanguage == nil {
-                     sentenceDominantLanguage = target
-                     sentenceWordCount = 1
-                 }
-                 
-                 return corrected
-             }
-        }
-        return nil
     }
 }
 
