@@ -68,17 +68,18 @@ extension CorrectionEngine {
         await feedbackCollector.discard(transactionId: id)
     }
 
+    func isKnownWord(_ word: String, language: Language) async -> Bool {
+        await router.isKnownWord(word, language: language)
+    }
+
     /// The outcome for a word corrected while it was typed, once it is finished.
     ///
-    /// `planned` is the usual check of the whole word as typed (`original`). If it agrees,
-    /// or the word is no word of the layout it was typed in, `shown` stays; otherwise the
-    /// word goes back to `original`. `tail`, typed after the user switched the layout by
-    /// hand, follows either as it is; `planned` is then the check of what comes before it.
+    /// `planned` is the usual check of `word.originalWord`. If it agrees, or the word is no
+    /// word of the layout it was typed in, what is shown stays; otherwise the word goes
+    /// back to how it was typed. A tail follows either as it is.
     func settleEarlyCorrection(
         _ early: EarlyCorrection,
-        original: String,
-        shown: String,
-        tail: String = "",
+        word: EventMonitor.FinishedEarlyWord,
         planned: PlannedCorrection,
         bundleId: String?
     ) async -> PlannedCorrection {
@@ -88,13 +89,13 @@ extension CorrectionEngine {
         }
         var stays = confirmed
         if !stays {
-            stays = await router.keepsEarlyCorrection(early, original: original, shown: shown)
+            stays = await router.keepsEarlyCorrection(early, original: word.originalWord, shown: word.shownWord)
         }
         // Made for the typed word, which isn't in the field any more.
         pendingSuggestion = nil
 
-        let original = original + tail
-        let shown = shown + tail
+        let original = word.original + word.tail
+        let shown = word.shown + word.tail
         let outcome = stays ? shown : original
         var transaction: CorrectionTransaction?
         if stays, let hypothesis = early.hypothesis {
@@ -130,7 +131,7 @@ extension CorrectionEngine {
             transliterationSuggestion: nil,
             confidence: planned.result.confidence,
             // With a tail, the layout is already the one the user chose.
-            targetLanguage: tail.isEmpty ? (stays ? early.target : early.source) : nil,
+            targetLanguage: word.tail.isEmpty ? (stays ? early.target : early.source) : nil,
             evidence: planned.result.evidence
         )
         let candidate = CorrectionCandidate(

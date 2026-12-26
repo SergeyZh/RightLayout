@@ -970,8 +970,13 @@ actor ConfidenceRouter {
         return baseline
     }
     
+    func isKnownWord(_ word: String, language: Language) -> Bool {
+        wordValidator.confidence(for: word, language: language) >= thresholds.targetWordMin
+    }
+
     /// Whether a word corrected while it was typed stays corrected now that it is
     /// finished, when the check of the whole word (`original`, as typed) didn't confirm it.
+    /// Both are without the marks that end the word.
     ///
     /// Known as typed, it goes back, as that check would have left it, unless only the
     /// corrected word (`shown`) is in the built-in lexicon ("фку" is "are"). Known only as
@@ -979,23 +984,20 @@ actor ConfidenceRouter {
     /// on after it was corrected stays unless it sounds more like the language it was typed
     /// in: "ghbdtndtyrb" is Russian all the same, "jwt" and "bcrypt" are not.
     func keepsEarlyCorrection(_ early: EarlyCorrection, original: String, shown: String) -> Bool {
-        // Marks at the end can be letters of the other layout: "are." is "фкую".
-        let endMarks = shown.reversed().prefix { !$0.isLetter }.count
-        let originalWord = String(original.dropLast(endMarks))
-        let shownWord = String(shown.dropLast(endMarks))
-        if BuiltinLexicon.contains(shownWord, language: early.target),
-           !BuiltinLexicon.contains(originalWord, language: early.source) {
+        // Three Latin letters and a digit or a bracket are more likely code ("dct2",
+        // "vtx()"); a longer word has to be a known one ("привет2"). "топ-10" is no code.
+        let withoutNumbers = shown.replacingOccurrences(of: "-[0-9]+", with: "", options: .regularExpression)
+        if early.source == .english, withoutNumbers.contains(where: { !$0.isLetter && !"-.,'".contains($0) }) {
+            return shown.filter(\.isLetter).count > early.converted.count
+                && !isKnownWord(original, language: early.source)
+                && isKnownWord(shown, language: early.target)
+        }
+        if BuiltinLexicon.contains(shown, language: early.target),
+           !BuiltinLexicon.contains(original, language: early.source) {
             return true
         }
-        // A word ended by a mark has no more marks before it: "dct[/" is "всех.", not "dct".
-        let hasLettersTypedAsMarks = endMarks > 0 && zip(originalWord, shownWord).contains { !$0.isLetter && $1.isLetter }
-        if !hasLettersTypedAsMarks,
-           wordValidator.confidence(for: originalWord, language: early.source) >= thresholds.targetWordMin {
-            return false
-        }
-        if wordValidator.confidence(for: shownWord, language: early.target) >= thresholds.targetWordMin {
-            return true
-        }
+        if isKnownWord(original, language: early.source) { return false }
+        if isKnownWord(shown, language: early.target) { return true }
         // "jwt." didn't go on: its dot is only a letter in the other layout.
         guard min(shown.filter(\.isLetter).count, original.filter(\.isLetter).count) > early.converted.count else { return false }
         return scoreWithNgramNormalized(shown, language: early.target)

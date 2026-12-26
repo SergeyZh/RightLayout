@@ -221,12 +221,10 @@ final class EarlyCorrectionTests: XCTestCase {
 
     /// What is left in the field once `token`, corrected early, ends: the check of the
     /// whole word, as the monitor does it.
-    private func finish(_ token: String, _ early: EarlyCorrection, switchedByHandAt position: Int? = nil, engine: CorrectionEngine) async -> String? {
-        let word = EventMonitor.finishedEarlyWord(token, correction: early, switchedByHandAt: position, activeLayouts: Self.layouts)
-        let planned = await engine.planCorrection(EventMonitor.checkedPart(of: word))
-        return await engine.settleEarlyCorrection(
-            early, original: word.original, shown: word.shown, tail: word.tail, planned: planned, bundleId: nil
-        ).result.corrected
+    private func finish(_ token: String, _ early: EarlyCorrection, parts: [EventMonitor.TypedPart] = [], engine: CorrectionEngine) async -> String? {
+        let word = await EventMonitor.finishedEarlyWord(token, correction: early, parts: parts, activeLayouts: Self.layouts, engine: engine)
+        let planned = await engine.planCorrection(word.originalWord)
+        return await engine.settleEarlyCorrection(early, word: word, planned: planned, bundleId: nil).result.corrected
     }
 
     /// Common words typed in the wrong layout, corrected early and then checked whole: the
@@ -241,7 +239,7 @@ final class EarlyCorrectionTests: XCTestCase {
                 let typed = try XCTUnwrap(LayoutMapper.shared.convert(word.text, from: language, to: source, activeLayouts: Self.layouts))
                 guard let early = firstCorrection(typed, [.english, .russian]), early.target == language else { continue }
                 corrected += 1
-                for mark in ["", ",", ".", "!"] {
+                for mark in ["", ",", ".", "!", ")", "\""] {
                     let token = word.text + mark
                     if await finish(token, early, engine: engine) != token { putBack.append(token) }
                 }
@@ -249,6 +247,30 @@ final class EarlyCorrectionTests: XCTestCase {
             print("EARLY right: \(corrected) common \(language.rawValue) words, put back at their end: \(putBack)")
             XCTAssertGreaterThan(corrected, 150)
             XCTAssertTrue(putBack.isEmpty, "\(putBack)")
+        }
+    }
+
+    /// Common words corrected early, the layout switched back by hand right after it: the
+    /// keys that follow are in the layout the word was started in.
+    @MainActor
+    func testWordsStayWholeWhenTheLayoutIsPutBackByHand() async throws {
+        let engine = defaultEngine()
+        for (language, source) in [(Language.russian, Language.english), (.english, .russian)] {
+            var checked = 0, broken: [String] = []
+            for word in try words(language, limit: 400) {
+                let typed = try XCTUnwrap(LayoutMapper.shared.convert(word.text, from: language, to: source, activeLayouts: Self.layouts))
+                guard let early = firstCorrection(typed, [.english, .russian]), early.target == language,
+                      early.typed.count < typed.count else { continue }
+                checked += 1
+                let start = early.typed.count
+                let token = early.converted + typed.dropFirst(start)
+                let parts: [EventMonitor.TypedPart] = [.init(start: 0, layout: language), .init(start: start, layout: source)]
+                let finished = await finish(token, early, parts: parts, engine: engine)
+                if finished != word.text { broken.append("\(token)→\(finished ?? "")") }
+            }
+            print("EARLY layout put back, \(language.rawValue): \(checked), broken \(broken)")
+            XCTAssertGreaterThan(checked, 200)
+            XCTAssertTrue(broken.isEmpty, "\(broken)")
         }
     }
 
@@ -274,7 +296,7 @@ final class EarlyCorrectionTests: XCTestCase {
                 guard let early = firstCorrection(typed, [.english, .russian]), early.target == first else { continue }
                 let token = start + separator + ends[(index * 7 + 3) % ends.count]
                 mixed += 1
-                if await finish(token, early, switchedByHandAt: start.count + 1, engine: engine) != token { mixedChanged.append(token) }
+                if await finish(token, early, parts: [.init(start: 0, layout: first), .init(start: start.count + 1, layout: second)], engine: engine) != token { mixedChanged.append(token) }
                 same += 1
                 let whole = start + separator + sameEnd
                 if await finish(whole, early, engine: engine) != whole { sameChanged.append(whole) }
@@ -316,6 +338,26 @@ final class EarlyCorrectionTests: XCTestCase {
         let ending = try await left(known.early.map { $0 + "." } + ["bcrypt.", "jwt."])
         print("EARLY whole check, with a dot: \(ending.early.count) early, left wrong \(ending.wrong), without \(ending.wrongWithout)")
         XCTAssertLessThanOrEqual(ending.wrong.count, ending.wrongWithout.count + 1)
+
+        // Digits and brackets make Latin letters code: never worse than without the correction.
+        for end in ["2", "()", "[0]", "_id"] {
+            let code = try await left(known.early.map { $0 + end } + ["bcrypt" + end, "jwt" + end, "vtx" + end, "dto" + end])
+            print("EARLY whole check, with \(end): \(code.early.count) early, left wrong \(code.wrong), without \(code.wrongWithout)")
+            XCTAssertLessThanOrEqual(code.wrong.count, code.wrongWithout.count, end)
+        }
+        // And the other way round: Russian words with a digit or brackets after them stay,
+        // but for the shortest, which look the same as code.
+        for end in ["2", "-10", "(1)"] {
+            var checked = 0, putBack: [String] = []
+            for word in try words(.russian, limit: 400) {
+                let typed = try XCTUnwrap(LayoutMapper.shared.convert(word.text, from: .russian, to: .english, activeLayouts: Self.layouts))
+                guard let early = firstCorrection(typed, [.english, .russian]) else { continue }
+                checked += 1
+                if await finish(word.text + end, early, engine: engine) != word.text + end { putBack.append(word.text) }
+            }
+            print("EARLY whole check, common ru words with \(end): \(checked), put back \(putBack.count) \(putBack)")
+            XCTAssertTrue(putBack.allSatisfy { $0.count <= 4 }, "\(end) \(putBack)")
+        }
 
         let path = "/usr/share/dict/words"
         guard let dictionary = try? String(contentsOfFile: path, encoding: .utf8) else {
