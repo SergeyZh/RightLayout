@@ -12,7 +12,7 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         static let keyCodes: [Character: CGKeyCode] = [
             "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
             "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38,
-            "k": 40, "n": 45, "m": 46, "/": 44, ".": 47, "-": 27, ";": 41, ",": 43, " ": 49, "\r": 36
+            "k": 40, "n": 45, "m": 46, "/": 44, ".": 47, "-": 27, ";": 41, ",": 43, " ": 49, "\r": 36, "!": 18, "2": 19, "'": 39, "[": 33
         ]
         var layout = Language.english
 
@@ -22,7 +22,7 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
 
         func character(_ keyCode: CGKeyCode) -> String? {
             guard let key = Self.keyCodes.first(where: { $0.value == keyCode })?.key else { return nil }
-            guard layout != .english, !" \r-".contains(key) else { return String(key) }
+            guard layout != .english, !" \r-2!".contains(key) else { return String(key) }
             return LayoutMapper.shared.convert(String(key), from: .english, to: layout, activeLayouts: Self.layouts)
         }
     }
@@ -67,6 +67,12 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         settings.behaviorPreset = .balanced
         settings.decisionPipeline = .default
 
+        try await startOver()
+    }
+
+    /// An empty field, a new monitor and the English layout.
+    @MainActor
+    private func startOver() async throws {
         engine = CorrectionEngine(settings: settings)
         await engine.clearHistory()
         time = MockTimeProvider()
@@ -96,7 +102,7 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
 
     @MainActor
     private func press(_ keyCode: CGKeyCode) {
-        let proxy = unsafeBitCast(Int(0), to: CGEventTapProxy.self)
+        let proxy = unsafeBitCast(Int(8), to: CGEventTapProxy.self)
         let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: keyCode, keyDown: true)!
         let shown = keyboard.character(keyCode)
         if monitor.handleEvent(proxy: proxy, type: .keyDown, event: event) != nil {
@@ -123,8 +129,10 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
     /// Lets the monitor finish, and shows in the field what it did there.
     @MainActor
     private func settle() async throws {
-        for _ in 0..<12 {
-            try await Task.sleep(nanoseconds: 20_000_000)
+        var idlePolls = 0
+        for _ in 0..<1000 where idlePolls < 4 {
+            try await Task.sleep(nanoseconds: 5_000_000)
+            idlePolls = monitor.isIdleForTesting ? idlePolls + 1 : 0
             if let replacement = monitor.lastReplacement,
                appliedReplacement?.deletedCount != replacement.deletedCount
                 || appliedReplacement?.insertedText != replacement.insertedText {
@@ -241,6 +249,174 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         try await settle()
         XCTAssertEqual(field, "bcrypt")
         XCTAssertEqual(monitor.releasedEnterCount, 1, "What is sent is what was typed")
+    }
+
+    @MainActor
+    func testTheNextWordIsCheckedAloneAfterAWordPutBackAndEnter() async throws {
+        settings.holdEnterForCorrection = true
+        type("bcrypt")
+        try await settle()
+        type("\r")
+        try await settle()
+        XCTAssertEqual(monitor.typedTokenForTesting, "")
+        type("ghbdtn ")
+        try await settle()
+        XCTAssertEqual(field, "bcryptпривет ", "The released Enter isn't shown in this field")
+    }
+
+    @MainActor
+    func testKeysTypedAfterEnterFollowIt() async throws {
+        settings.holdEnterForCorrection = true
+        type("ghbdtn")
+        try await settle()
+        type("\rr")
+        try await settle()
+        XCTAssertEqual(field, "приветк")
+        XCTAssertEqual(monitor.releasedEnterCount, 1)
+        XCTAssertTrue(monitor.releasedEnterBehindTap, "The same way as the held \"к\", so before it")
+    }
+
+    // MARK: Who switches the layout, what follows, and how the word ends
+
+    /// A step in typing a word: keys, named by the letters they give on the English layout,
+    /// on a layout the user switched to by hand if it isn't the one that is on.
+    private typealias Step = (layout: Language?, keys: String)
+
+    @MainActor
+    func testEveryWayAWordGoesOnUpToASpace() async throws {
+        try await checkEveryWay(ending: " ", shown: " ")
+    }
+
+    @MainActor
+    func testEveryWayAWordGoesOnUpToEnter() async throws {
+        try await checkEveryWay(ending: "\r", shown: "")
+    }
+
+    @MainActor
+    func testEveryWayAWordGoesOnUpToAMark() async throws {
+        try await checkEveryWay(ending: "! ", shown: "! ")
+    }
+
+    /// Every way a word can go on after its start was corrected, ended in every way. The
+    /// field must have one of the two readings of the keys or what the user made of it,
+    /// never letters of two alphabets side by side.
+    @MainActor
+    private func checkEveryWay(ending: String, shown end: String) async throws {
+        let en = Language.english, ru = Language.russian
+        let cases: [(start: String, on: Language, steps: [Step], word: String, layout: Language)] = [
+            // Nobody but us switched the layout.
+            ("ghb", en, [(nil, "dtn")], "привет", ru),
+            ("bcr", en, [(nil, "ypt")], "bcrypt", en),
+            ("ghb", en, [(nil, ",sk")], "прибыл", ru),
+            ("ghb", en, [(nil, "dtn-rfr")], "привет-как", ru),
+            ("web", ru, [(nil, "-site")], "web-site", en),
+            // The user switched it back, letter to letter: still one word.
+            ("bcr", en, [(en, "ypt")], "bcrypt", en),
+            ("ghb", en, [(en, "dtn")], "привет", ru),
+            ("ghb", en, [(en, ",sk")], "прибыл", ru),
+            ("hel", ru, [(ru, "lo")], "hello", en),
+            ("ghb", en, [(en, "d"), (ru, "tn")], "привет", ru),
+            ("ghb", en, [(en, ","), (ru, "sk")], "прибыл", ru),
+            ("pyf", en, [(en, ".")], "знаю", ru),
+            ("dct", en, [(en, ".")], "все.", en),
+            // After a mark: a part of its own.
+            ("web", ru, [(nil, "-"), (ru, "lbpfqy")], "web-дизайн", ru),
+            ("web", ru, [(ru, "-lbpfqy")], "web-дизайн", ru),
+            ("ghb", en, [(en, "-release")], "при-release", en),
+            ("ghb", en, [(nil, "dtn"), (en, ".txt")], "привет.txt", en),
+            ("ghb", en, [(nil, "dtn/"), (en, "txt")], "привет.txt", en),
+            ("ghb", en, [(en, "-web-"), (ru, "rjl")], "при-web-код", ru),
+            ("bcr", en, [(en, "ypt-"), (ru, "rjl")], "bcrypt-код", ru),
+            ("bcr", en, [(nil, "ypt-"), (en, "ok")], "bcrypt-ok", en),
+            // Switched there and back with nothing typed, or at the very end.
+            ("ghb", en, [(en, ""), (ru, "dtn")], "привет", ru),
+            ("ghb", en, [(nil, "dtn"), (en, "")], "привет", en),
+            ("bcr", en, [(nil, "ypt"), (en, "")], "bcrypt", en)
+        ]
+        for testCase in cases {
+            try await startOver()
+            settings.holdEnterForCorrection = true
+            keyboard.layout = testCase.on
+            type(testCase.start)
+            try await settle()
+            for step in testCase.steps {
+                if let layout = step.layout, layout != keyboard.layout {
+                    keyboard.layout = layout
+                    await monitor.handleLayoutChange()
+                }
+                type(step.keys)
+                try await settle()
+            }
+            type(ending)
+            try await settle()
+            let name = "\(testCase.start) \(testCase.steps)"
+            XCTAssertEqual(field, testCase.word + end, name)
+            XCTAssertEqual(keyboard.layout, testCase.layout, name)
+        }
+    }
+
+    @MainActor
+    func testBackspaceOverWhereTheLayoutWasSwitched() async throws {
+        let en = Language.english, ru = Language.russian
+        func word(_ steps: [(layout: Language?, keys: String, erased: Int)]) async throws -> String {
+            try await startOver()
+            type("ghb")
+            try await settle()
+            for step in steps {
+                if let layout = step.layout { keyboard.layout = layout }
+                type(step.keys)
+                for _ in 0..<step.erased { press(Self.backspace) }
+                try await settle()
+            }
+            type(" ")
+            try await settle()
+            return field
+        }
+        var typed = try await word([(en, "-rel", 4), (ru, "dtn", 0)])
+        XCTAssertEqual(typed, "привет ")
+        typed = try await word([(en, "-rel", 4), (nil, "dtn", 0)])
+        XCTAssertEqual(typed, "привет ", "Still on the layout switched to")
+        typed = try await word([(en, "-rel", 3), (nil, "web", 0)])
+        XCTAssertEqual(typed, "при-web ")
+        typed = try await word([(en, "-rel", 5), (ru, "bdtn", 0)])
+        XCTAssertEqual(typed, "привет ", "Into the corrected start")
+    }
+
+    @MainActor
+    func testAClickLeavesTheWordAsItIs() async throws {
+        type("bcr")
+        try await settle()
+        keyboard.layout = .english
+        type("ypt")
+        let proxy = unsafeBitCast(Int(8), to: CGEventTapProxy.self)
+        let click = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero, mouseButton: .left)!
+        _ = monitor.handleEvent(proxy: proxy, type: .leftMouseDown, event: click)
+        type(" ")
+        try await settle()
+        XCTAssertEqual(field, "искypt ", "As any word left by a click")
+        type("ghbdtn ")
+        try await settle()
+        XCTAssertTrue(field.hasSuffix("привет "), field)
+    }
+
+    @MainActor
+    func testAPartInAThirdLanguageIsKept() async throws {
+        type("ghb")
+        try await settle()
+        keyboard.layout = .hebrew
+        type("aku ")
+        try await settle()
+        XCTAssertEqual(field, "при" + "שלו" + " ")
+    }
+
+    @MainActor
+    func testLatinTextWithDigitsIsPutBack() async throws {
+        type("dct")
+        try await settle()
+        XCTAssertEqual(field, "все")
+        type("2 ")
+        try await settle()
+        XCTAssertEqual(field, "dct2 ")
     }
 
     // MARK: A word of two languages
@@ -429,25 +605,37 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
 
     private let early = EarlyCorrection(typed: "ghb", converted: "при", source: .english, target: .russian, likelihood: 4000)
 
-    func testAFinishedWordIsKnownInBothLayouts() {
-        func word(_ token: String, switchedByHandAt position: Int? = nil) -> [String] {
-            let word = EventMonitor.finishedEarlyWord(
-                token, correction: early, switchedByHandAt: position, activeLayouts: Keyboard.layouts)
-            return [word.original, word.shown] + (word.tail.isEmpty ? [] : [word.tail, EventMonitor.checkedPart(of: word)])
+    func testAFinishedWordIsKnownInBothLayouts() async {
+        let engine = self.engine!, early = self.early
+        func word(_ token: String, _ parts: [EventMonitor.TypedPart] = []) async -> [String] {
+            let word = await EventMonitor.finishedEarlyWord(
+                token, correction: early, parts: parts, activeLayouts: Keyboard.layouts, engine: engine)
+            return [word.original, word.shown] + (word.tail.isEmpty ? [] : [word.tail, word.originalWord])
         }
-        XCTAssertEqual(word("привет"), ["ghbdtn", "привет"])
+        func check(
+            _ token: String, _ parts: [EventMonitor.TypedPart] = [], gives expected: [String], _ message: String = "", line: UInt = #line
+        ) async {
+            let result = await word(token, parts)
+            XCTAssertEqual(result, expected, message, line: line)
+        }
+        await check("привет", gives: ["ghbdtn", "привет"])
         // Keys held during the switch, or taken by Slack before it noticed it.
-        XCTAssertEqual(word("приdtn"), ["ghbdtn", "привет"])
-        XCTAssertEqual(word("приdет"), ["ghbdtn", "привет"])
-        XCTAssertEqual(word("при"), ["ghb", "при"])
-        XCTAssertEqual(word("пр"), ["gh", "пр"], "Shortened with Backspace")
-        XCTAssertEqual(word("при-release", switchedByHandAt: 4), ["ghb-", "при-", "release", "ghb"])
-        XCTAssertEqual(word("приdtn.txt", switchedByHandAt: 7), ["ghbdtn/", "привет.", "txt", "ghbdtn"])
+        await check("приdtn", gives: ["ghbdtn", "привет"])
+        await check("приdет", gives: ["ghbdtn", "привет"])
+        await check("при,sk", gives: ["ghb,sk", "прибыл"])
+        await check("при", gives: ["ghb", "при"])
+        await check("пр", gives: ["gh", "пр"], "Shortened with Backspace")
+        let ru = EventMonitor.TypedPart(start: 0, layout: .russian)
+        await check("при-release", [ru, .init(start: 4, layout: .english)], gives: ["ghb-", "при-", "release", "ghb"])
+        await check("приdtn.txt", [ru, .init(start: 7, layout: .english)], gives: ["ghbdtn/", "привет.", "txt", "ghbdtn"])
+        await check("приdtn", [ru, .init(start: 3, layout: .english)], gives: ["ghbdtn", "привет"])
+        await check("при.", [ru, .init(start: 3, layout: .english)], gives: ["ghb", "при", ".", "ghb"])
+        await check("привіт", [ru, .init(start: 4, layout: nil)], gives: ["ghbd", "прив", "іт", "ghbd"], "A layout of another language")
     }
 
     func testLettersTheAppTookInTheOldLayoutAreFound() {
         func word(_ text: String, caret: Int? = nil, tail: String = "") -> String? {
-            EventMonitor.earlyWord(.init(original: "ghbdtn", shown: "привет", tail: tail), in: snapshot(text, caret: caret), correction: early, activeLayouts: Keyboard.layouts)
+            EventMonitor.earlyWord(.init(original: "ghbdtn", shown: "привет", tail: tail), in: snapshot(text, caret: caret))
         }
         XCTAssertEqual(word("Да, приdtn "), "приdtn")
         XCTAssertEqual(word("Да, привет "), "привет")

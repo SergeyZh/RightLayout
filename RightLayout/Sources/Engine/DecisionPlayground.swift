@@ -106,10 +106,12 @@ enum DecisionPlayground {
             } else {
                 earlyShown = nil
             }
+            let earlyWord = earlyShown.map { EventMonitor.FinishedEarlyWord(original: token, shown: $0, tail: "") }
             let planned = await DecisionProbe.$current.withValue(probe) {
-                let planned = await engine.planCorrection(token, phraseBuffer: phrase, editingEnvironment: environment)
-                guard let early, let earlyShown else { return planned }
-                return await engine.settleEarlyCorrection(early, original: token, shown: earlyShown, planned: planned, bundleId: nil)
+                let planned = await engine.planCorrection(
+                    earlyWord?.originalWord ?? token, phraseBuffer: phrase, editingEnvironment: environment)
+                guard let early, let earlyWord else { return planned }
+                return await engine.settleEarlyCorrection(early, word: earlyWord, planned: planned, bundleId: nil)
             }
             let staysEarly = earlyShown != nil && planned.result.corrected == earlyShown
 
