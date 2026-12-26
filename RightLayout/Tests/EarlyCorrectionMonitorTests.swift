@@ -12,7 +12,9 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         static let keyCodes: [Character: CGKeyCode] = [
             "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
             "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38,
-            "k": 40, "n": 45, "m": 46, "/": 44, ".": 47, "-": 27, ";": 41, ",": 43, " ": 49, "\r": 36, "!": 18, "2": 19, "'": 39, "[": 33
+            "k": 40, "n": 45, "m": 46, "/": 44, ".": 47, "-": 27, ";": 41, ",": 43, " ": 49, "\r": 36, "!": 18, "2": 19, "'": 39, "[": 33,
+            // With Shift; any free codes will do.
+            ":": 90, ")": 91, "Z": 92, "D": 93, "E": 94, "B": 95, "?": 96
         ]
         var layout = Language.english
 
@@ -22,7 +24,7 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
 
         func character(_ keyCode: CGKeyCode) -> String? {
             guard let key = Self.keyCodes.first(where: { $0.value == keyCode })?.key else { return nil }
-            guard layout != .english, !" \r-2!".contains(key) else { return String(key) }
+            guard layout != .english, !" \r-2!)".contains(key) else { return String(key) }
             return LayoutMapper.shared.convert(String(key), from: .english, to: layout, activeLayouts: Self.layouts)
         }
     }
@@ -47,7 +49,7 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         let saved = (
             settings.isEnabled, settings.autoSwitchLayout, settings.activeLayouts, settings.customEnabledLanguages,
             settings.isLearningEnabled, settings.behaviorPreset, settings.decisionPipeline,
-            settings.holdEnterForCorrection
+            settings.holdEnterForCorrection, settings.minAutoCorrectWordLength, settings.preferredLanguage
         )
         restoreSettings = {
             settings.isEnabled = saved.0
@@ -58,6 +60,8 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
             settings.behaviorPreset = saved.5
             settings.decisionPipeline = saved.6
             settings.holdEnterForCorrection = saved.7
+            settings.minAutoCorrectWordLength = saved.8
+            settings.preferredLanguage = saved.9
         }
         settings.isEnabled = true
         settings.autoSwitchLayout = true
@@ -66,6 +70,8 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         settings.isLearningEnabled = false
         settings.behaviorPreset = .balanced
         settings.decisionPipeline = .default
+        settings.minAutoCorrectWordLength = AutoCorrectionLimits.default.minimumWordLength
+        settings.preferredLanguage = .english
 
         try await startOver()
     }
@@ -130,9 +136,15 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
     @MainActor
     private func settle() async throws {
         var idlePolls = 0
-        for _ in 0..<1000 where idlePolls < 4 {
-            try await Task.sleep(nanoseconds: 5_000_000)
-            idlePolls = monitor.isIdleForTesting ? idlePolls + 1 : 0
+        for poll in 0..<100_000 where idlePolls < 4 {
+            // Two replacements can follow each other at once ("z" with the word after it):
+            // look in between, and only count time every so often.
+            if poll % 100 == 99 {
+                try await Task.sleep(nanoseconds: 5_000_000)
+                idlePolls = monitor.isIdleForTesting ? idlePolls + 1 : 0
+            } else {
+                await Task.yield()
+            }
             if let replacement = monitor.lastReplacement,
                appliedReplacement?.deletedCount != replacement.deletedCount
                 || appliedReplacement?.insertedText != replacement.insertedText {
@@ -479,6 +491,91 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         await monitor.handleLayoutChange()
         let signal = await engine.lastReportedSignal
         XCTAssertNil(signal)
+    }
+
+    // MARK: One-letter words and emoticons around it
+
+    /// The keys give the same text as without the correction of unfinished words. "<" puts
+    /// the layout back to English by hand.
+    @MainActor
+    private func checkAround(
+        preferring preferred: Language = .russian,
+        _ cases: [(keys: String, text: String)]
+    ) async throws {
+        settings.minAutoCorrectWordLength = 1
+        settings.preferredLanguage = preferred
+        // Held, an Enter after a correction isn't sent.
+        settings.holdEnterForCorrection = false
+        for (keys, text) in cases {
+            for early in [true, false] {
+                try await startOver()
+                settings.setDecisionComponent(.earlyCorrection, enabled: early)
+                await monitor.prepareEarlyCorrection()
+                for key in keys {
+                    if key == "<" {
+                        keyboard.layout = .english
+                        await monitor.handleLayoutChange()
+                        continue
+                    }
+                    type(String(key))
+                    if key == " " || key == "\r" { try await settle() }
+                }
+                XCTAssertEqual(field, text, "\(keys.debugDescription), early: \(early)")
+            }
+        }
+    }
+
+    @MainActor
+    func testOneLetterWordsAfterIt() async throws {
+        try await checkAround([
+            ("ghbdtn! Z ", "привет! Я "), ("ghbdtn! <Z ", "привет! Я "),
+            ("ghbdtn\r<Z ", "привет\rЯ "), ("ghbdtn\r- <Z ", "привет\r- Я "),
+            ("ghbdtn <z ", "привет я "), ("ghbdtn <Z ", "привет Z "),
+            ("bcrypt\rZ ", "bcrypt\rЯ "), ("bcrypt! Z ", "bcrypt! Z ")
+        ])
+        // A line after an English word is only taken for Russian if that is preferred.
+        try await checkAround(preferring: .english, [
+            ("ghbdtn\r<Z ", "привет\rЯ "), ("bcrypt\rZ ", "bcrypt\rZ ")
+        ])
+    }
+
+    @MainActor
+    func testOneLetterWordsBeforeIt() async throws {
+        try await checkAround([
+            ("z ghbdtn ", "я привет "), ("Z ghbdtn ", "Я привет "), ("- Z ghbdtn ", "- Я привет "),
+            ("b\rghbdtn ", "и\rпривет "), ("ghbdtn <b ghbdtn ", "привет и привет ")
+        ])
+    }
+
+    @MainActor
+    func testEmoticonsAroundIt() async throws {
+        try await checkAround([
+            ("ghbdtn :-) ", "привет :-) "), ("ghbdtn! :-) Z ", "привет! :-) Я "),
+            ("ghbdtn :-)\r<Z ", "привет :-)\rЯ "), ("ghbdtn:-) ", "ghbdtn:-) ")
+        ])
+    }
+
+    /// The word is put back, and a new line starts after the held Enter.
+    @MainActor
+    func testAOneLetterWordAfterAHeldEnter() async throws {
+        settings.holdEnterForCorrection = true
+        settings.minAutoCorrectWordLength = 1
+        settings.preferredLanguage = .russian
+        for word in ["ghbdtn", "bcrypt"] {
+            for mark in ["", "- "] {
+                try await startOver()
+                type(word)
+                try await settle()
+                type("\r")
+                try await settle()
+                XCTAssertEqual(monitor.releasedEnterCount, 1, word)
+                keyboard.layout = .english
+                field = ""
+                type(mark + "Z ")
+                try await settle()
+                XCTAssertEqual(field, mark + "Я ", word)
+            }
+        }
     }
 
     // MARK: Taking it back
