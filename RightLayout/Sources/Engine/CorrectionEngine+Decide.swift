@@ -1214,9 +1214,9 @@ extension CorrectionEngine {
     /// - lowercase, right after a Russian word: "Прочитай b" is "Прочитай и" (the layout
     ///   was switched for an "@" and not back);
     /// - capital, starting a sentence after a Russian one: "Привет. Z" is "Привет. Я";
-    /// - capital, starting the text, when Russian is the preferred language and the
-    ///   minimum word length is one letter: "Z" is "Я", "E" is "У". A line break counts
-    ///   as both: after it "Z" starts a sentence, and the line before it doesn't matter.
+    /// - capital, starting the text, or a sentence after a word that isn't Russian, when
+    ///   Russian is the preferred language and the minimum word length is one letter: "Z"
+    ///   is "Я", "bcrypt. E" is "bcrypt. У". A line break starts a sentence too.
     ///
     /// No English word is a single "b", "z" or "e", so it is corrected now, and the layout
     /// switched before the next word, rather than left for the next word to confirm. A
@@ -1250,12 +1250,13 @@ extension CorrectionEngine {
         let startsLine = phraseBuffer.last?.isNewline == true
         if letter.isLowercase {
             guard followsRussianWord else { return nil }
-        } else if let previous, !(startsLine && !followsRussianWord) {
-            let endsSentence = startsLine || previous.last.map(Self.sentenceEndings.contains) == true
-            guard followsRussianWord, endsSentence else { return nil }
         } else {
-            let preferred = await settings.preferredLanguage
-            guard preferred == .russian, limits.minimumWordLength <= 1 else { return nil }
+            let endsSentence = previous?.last.map(Self.sentenceEndings.contains) ?? true
+            guard startsLine || endsSentence else { return nil }
+            if !followsRussianWord {
+                let preferred = await settings.preferredLanguage
+                guard preferred == .russian, limits.minimumWordLength <= 1 else { return nil }
+            }
         }
         let activeLayouts = await settings.activeLayouts
         guard let converted = LayoutMapper.shared.convertBest(text, from: .english, to: .russian, activeLayouts: activeLayouts),
