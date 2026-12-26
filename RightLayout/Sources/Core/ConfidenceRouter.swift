@@ -988,6 +988,14 @@ actor ConfidenceRouter {
         // "vtx()"); a longer word has to be a known one ("привет2"). "топ-10" is no code.
         let withoutNumbers = shown.replacingOccurrences(of: "-[0-9]+", with: "", options: .regularExpression)
         if early.source == .english, withoutNumbers.contains(where: { !$0.isLetter && !"-.,'".contains($0) }) {
+            // The word before the first bracket or digit decides if it is long enough: the
+            // "kf" of "ghbitk(kf)" is an English word, "пришел" isn't.
+            let length = shown.prefix { $0.isLetter }.count
+            if length > early.converted.count,
+               !isKnownWord(String(original.prefix(length)), language: early.source),
+               isKnownWord(String(shown.prefix(length)), language: early.target) {
+                return true
+            }
             return shown.filter(\.isLetter).count > early.converted.count
                 && !isKnownWord(original, language: early.source)
                 && isKnownWord(shown, language: early.target)

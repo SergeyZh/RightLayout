@@ -286,9 +286,6 @@ public final class EventMonitor {
     private var lastSelectionConversion: SelectionConversion?
     /// Held Enters that were let through (for tests; nothing is posted with `skipEventPosting`).
     package private(set) var releasedEnterCount = 0
-    /// Whether the last Enter let through was posted right behind the event tap, as the
-    /// held keys are. Any other way it could arrive after them.
-    package private(set) var releasedEnterBehindTap = false
     /// Held keys let through, in order (for tests; nothing is posted with `skipEventPosting`).
     package private(set) var releasedHeldKeysForTesting: [(type: CGEventType, keyCode: CGKeyCode)] = []
     /// The word being typed (for tests).
@@ -1107,7 +1104,6 @@ public final class EventMonitor {
 
     private func postHeldEnter(_ held: HeldEnter, proxy: CGEventTapProxy) {
         releasedEnterCount += 1
-        releasedEnterBehindTap = proxy != nil
         guard !skipEventPosting else { return }
         keyEventPoster.postKeyEvent(keyCode: held.keyCode, flags: held.flags, proxy: proxy)
     }

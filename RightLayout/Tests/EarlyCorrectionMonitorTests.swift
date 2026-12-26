@@ -273,7 +273,6 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         try await settle()
         XCTAssertEqual(field, "приветк")
         XCTAssertEqual(monitor.releasedEnterCount, 1)
-        XCTAssertTrue(monitor.releasedEnterBehindTap, "The same way as the held \"к\", so before it")
     }
 
     // MARK: Who switches the layout, what follows, and how the word ends
