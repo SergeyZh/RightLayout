@@ -17,7 +17,7 @@ final class OneLetterWordContextTests: XCTestCase {
         let free = (0...100).map { CGKeyCode($0) }.filter {
             ![36, 49, 51, 76].contains($0) && !(54...63).contains($0)
         }
-        for (character, code) in zip("ПокаHeloпланFDBRJCEZfdbrjcezAIi.!?-", free) where keys[character] == nil {
+        for (character, code) in zip("ПокаHeloпланЗапустиbcryptan…FDBRJCEZfdbrjcezAIi.!?-", free) where keys[character] == nil {
             keys[character] = code
         }
         return keys
@@ -118,10 +118,34 @@ final class OneLetterWordContextTests: XCTestCase {
 
     func testCapitalInsideASentenceIsStillLeftAlone() async throws {
         // The last one: the line break is erased, so the letter goes on the line before.
-        for text in ["план B ", "Пока \rплан B ", "план - B ", "план ↕B ", "Helo! B ", "план \r\u{8}B "] {
+        for text in ["план B ", "Пока \rплан B ", "план - B ", "план ↕B ", "plan B ", "bcrypt Z ", "план \r\u{8}B "] {
             let replaced = try await type(text)
             XCTAssertNil(replaced, text.debugDescription)
         }
+    }
+
+    /// A sentence after an English word starts like a line does: the preferred language says
+    /// what it is written in.
+    func testCapitalStartingASentenceAfterAnEnglishWord() async throws {
+        for (text, expected) in [
+            ("Запусти bcrypt. Z ", "Я"), ("bcrypt! Z ", "Я"), ("bcrypt? Z ", "Я"), ("bcrypt… Z ", "Я"),
+            ("Helo! B ", "И"), ("bcrypt. - Z ", "Я")
+        ] {
+            let replaced = try await type(text)
+            XCTAssertEqual(replaced, expected, text)
+        }
+        let lowercase = try await type("bcrypt. z ")
+        XCTAssertNil(lowercase)
+    }
+
+    func testCapitalAfterAnEnglishSentenceNeedsRussianPreferred() async throws {
+        settings.preferredLanguage = .english
+        let english = try await type("bcrypt. Z ")
+        XCTAssertNil(english)
+        settings.preferredLanguage = .russian
+        settings.minAutoCorrectWordLength = 2
+        let longerWords = try await type("bcrypt. Z ")
+        XCTAssertNil(longerWords)
     }
 
     func testEveryOneLetterRussianWord() async throws {
@@ -139,7 +163,7 @@ final class OneLetterWordContextTests: XCTestCase {
     }
 
     func testEnglishOneLetterWordsAreLeftAlone() async throws {
-        for before in ["", "Пока! ", "Пока \r↕", "Helo "] {
+        for before in ["", "Пока! ", "Пока \r↕", "Helo ", "bcrypt. "] {
             for letter in ["A", "I", "i"] {
                 let replaced = try await type(before + letter + " ")
                 XCTAssertNil(replaced, (before + letter).debugDescription)

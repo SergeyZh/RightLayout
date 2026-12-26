@@ -179,7 +179,7 @@ enum AlgorithmDiagram {
                     id: "singleRussianLetter",
                     title: "One-letter Russian words",
                     summary: "\"Прочитай b\" → \"Прочитай и\"",
-                    detail: "A Latin letter that is a one-letter Russian word is fixed at once after a Russian word, or as a capital starting a sentence after one. A new line starts a sentence too: \"Z\" at its start is \"Я\", also after a list mark (\"- Z\"). A capital inside a sentence (\"план B\") is left alone.",
+                    detail: "A Latin letter that is a one-letter Russian word is fixed at once after a Russian word, or as a capital starting a sentence after one. A new line starts a sentence too: \"Z\" at its start is \"Я\", also after a list mark (\"- Z\"). After a word that isn't Russian, or with none before it, the capital is fixed only if Russian is the preferred language and the minimum word length is one letter: \"bcrypt. Z\" is \"bcrypt. Я\". A capital inside a sentence (\"план B\") is left alone.",
                     systemImage: "character",
                     toggle: .component(.singleRussianLetter),
                     decidesAlone: true

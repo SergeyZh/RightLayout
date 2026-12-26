@@ -144,6 +144,25 @@ final class DecisionPlaygroundTests: XCTestCase {
         XCTAssertTrue(word.events.contains { $0.step == .singleLetterSafety && $0.note == .notSingleLetter }, "\(word.events)")
     }
 
+    @MainActor
+    func testACapitalStartingASentenceAfterAnEnglishWordIsARussianWord() async {
+        let settings = SettingsManager.shared
+        let saved = (settings.preferredLanguage, settings.minAutoCorrectWordLength, settings.behaviorPreset)
+        defer {
+            (settings.preferredLanguage, settings.minAutoCorrectWordLength, settings.behaviorPreset) = saved
+        }
+        settings.preferredLanguage = .russian
+        settings.minAutoCorrectWordLength = 1
+        settings.behaviorPreset = .balanced
+
+        let word = await check("bcrypt. Z")[1]
+        XCTAssertEqual(word.shown, "Я", "\(word.events)")
+        XCTAssertTrue(steps(word, .decided).contains(.singleRussianLetter), "\(word.events)")
+
+        let inside = await check("bcrypt Z")[1]
+        XCTAssertEqual(inside.shown, "Z", "\(inside.events)")
+    }
+
     func testEveryWordOfAPhraseIsChecked() async {
         let words = await check("ghbdtn rfr ltkf")
         XCTAssertEqual(words.map(\.typed), ["ghbdtn", "rfr", "ltkf"])

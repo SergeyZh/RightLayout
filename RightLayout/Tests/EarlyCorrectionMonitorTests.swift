@@ -531,11 +531,11 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
             ("ghbdtn! Z ", "привет! Я "), ("ghbdtn! <Z ", "привет! Я "),
             ("ghbdtn\r<Z ", "привет\rЯ "), ("ghbdtn\r- <Z ", "привет\r- Я "),
             ("ghbdtn <z ", "привет я "), ("ghbdtn <Z ", "привет Z "),
-            ("bcrypt\rZ ", "bcrypt\rЯ "), ("bcrypt! Z ", "bcrypt! Z ")
+            ("bcrypt\rZ ", "bcrypt\rЯ "), ("bcrypt! Z ", "bcrypt! Я "), ("bcrypt Z ", "bcrypt Z ")
         ])
-        // A line after an English word is only taken for Russian if that is preferred.
+        // A sentence after an English word is only taken for Russian if that is preferred.
         try await checkAround(preferring: .english, [
-            ("ghbdtn\r<Z ", "привет\rЯ "), ("bcrypt\rZ ", "bcrypt\rZ ")
+            ("ghbdtn\r<Z ", "привет\rЯ "), ("bcrypt\rZ ", "bcrypt\rZ "), ("bcrypt! Z ", "bcrypt! Z ")
         ])
     }
 
