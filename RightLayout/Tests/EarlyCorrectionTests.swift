@@ -200,13 +200,13 @@ final class EarlyCorrectionTests: XCTestCase {
         }
     }
 
-    /// Common Russian words typed on the English layout, corrected early and then checked
-    /// whole: the end of the word must not undo what its start got right.
+    /// An engine with the default behavior, for English and Russian. Restores the settings
+    /// when the test ends.
     @MainActor
-    func testRightCorrectionsSurviveTheEndOfTheWord() async throws {
+    private func defaultEngine() -> CorrectionEngine {
         let settings = SettingsManager.shared
         let saved = (settings.behaviorPreset, settings.isLearningEnabled, settings.customEnabledLanguages, settings.activeLayouts)
-        defer {
+        addTeardownBlock { @MainActor in
             settings.behaviorPreset = saved.0
             settings.isLearningEnabled = saved.1
             settings.customEnabledLanguages = saved.2
@@ -216,7 +216,24 @@ final class EarlyCorrectionTests: XCTestCase {
         settings.isLearningEnabled = false
         settings.customEnabledLanguages = [.english, .russian]
         settings.activeLayouts = Self.layouts
-        let engine = CorrectionEngine(settings: settings)
+        return CorrectionEngine(settings: settings)
+    }
+
+    /// What is left in the field once `token`, corrected early, ends: the check of the
+    /// whole word, as the monitor does it.
+    private func finish(_ token: String, _ early: EarlyCorrection, switchedByHandAt position: Int? = nil, engine: CorrectionEngine) async -> String? {
+        let word = EventMonitor.finishedEarlyWord(token, correction: early, switchedByHandAt: position, activeLayouts: Self.layouts)
+        let planned = await engine.planCorrection(EventMonitor.checkedPart(of: word))
+        return await engine.settleEarlyCorrection(
+            early, original: word.original, shown: word.shown, tail: word.tail, planned: planned, bundleId: nil
+        ).result.corrected
+    }
+
+    /// Common words typed in the wrong layout, corrected early and then checked whole: the
+    /// end of the word must not undo what its start got right.
+    @MainActor
+    func testRightCorrectionsSurviveTheEndOfTheWord() async throws {
+        let engine = defaultEngine()
 
         for (language, source) in [(Language.russian, Language.english), (.english, .russian)] {
             var corrected = 0, putBack: [String] = []
@@ -224,14 +241,92 @@ final class EarlyCorrectionTests: XCTestCase {
                 let typed = try XCTUnwrap(LayoutMapper.shared.convert(word.text, from: language, to: source, activeLayouts: Self.layouts))
                 guard let early = firstCorrection(typed, [.english, .russian]), early.target == language else { continue }
                 corrected += 1
-                let planned = await engine.planCorrection(typed)
-                let settled = await engine.settleEarlyCorrection(early, original: typed, shown: word.text, planned: planned, bundleId: nil)
-                if settled.result.corrected != word.text { putBack.append(word.text) }
+                for mark in ["", ",", ".", "!"] {
+                    let token = word.text + mark
+                    if await finish(token, early, engine: engine) != token { putBack.append(token) }
+                }
             }
             print("EARLY right: \(corrected) common \(language.rawValue) words, put back at their end: \(putBack)")
             XCTAssertGreaterThan(corrected, 150)
             XCTAssertTrue(putBack.isEmpty, "\(putBack)")
         }
+    }
+
+    /// Words of two parts joined by a hyphen or a dot: of two languages, the layout switched
+    /// by hand in between ("web-дизайн", "привет.txt"), and of one.
+    @MainActor
+    func testCompoundWordsStayAsTheUserFinishedThem() async throws {
+        let engine = defaultEngine()
+        for (first, second) in [(Language.russian, Language.english), (.english, .russian)] {
+            let starts = try words(first, limit: 260).map(\.text), ends = try words(second, limit: 260).map(\.text)
+            var mixed = 0, mixedChanged: [String] = [], same = 0, sameChanged: [String] = []
+            var typedRight = 0, typedRightCorrected: [String] = []
+            for (index, start) in starts.enumerated() {
+                let separator = index % 2 == 0 ? "-" : "."
+                let sameEnd = starts[(index * 7 + 3) % starts.count]
+                typedRight += 1
+                if firstCorrection(start + separator + sameEnd, [.english, .russian]) != nil {
+                    typedRightCorrected.append(start + separator + sameEnd)
+                }
+
+                // The start typed in the wrong layout and corrected early.
+                let typed = try XCTUnwrap(LayoutMapper.shared.convert(start, from: first, to: second, activeLayouts: Self.layouts))
+                guard let early = firstCorrection(typed, [.english, .russian]), early.target == first else { continue }
+                let token = start + separator + ends[(index * 7 + 3) % ends.count]
+                mixed += 1
+                if await finish(token, early, switchedByHandAt: start.count + 1, engine: engine) != token { mixedChanged.append(token) }
+                same += 1
+                let whole = start + separator + sameEnd
+                if await finish(whole, early, engine: engine) != whole { sameChanged.append(whole) }
+            }
+            print("EARLY compound \(first.rawValue)+\(second.rawValue): \(mixed), changed at their end: \(mixedChanged)")
+            print("EARLY compound \(first.rawValue)+\(first.rawValue): \(same), changed at their end: \(sameChanged)")
+            print("EARLY compound \(first.rawValue) typed right: \(typedRight), corrected by mistake: \(typedRightCorrected)")
+            XCTAssertGreaterThan(mixed, 80)
+            XCTAssertTrue(mixedChanged.isEmpty, "\(mixedChanged)")
+            XCTAssertTrue(sameChanged.isEmpty, "\(sameChanged)")
+            XCTAssertTrue(typedRightCorrected.isEmpty, "\(typedRightCorrected)")
+        }
+    }
+
+    /// Words typed right that are corrected early by mistake, through the check of the
+    /// whole word. The frequency lists the rule is built from say little about its
+    /// mistakes, so also words only the system's dictionary has.
+    @MainActor
+    func testMistakesLeftAfterTheWholeWordIsChecked() async throws {
+        let engine = defaultEngine()
+        /// Words left changed, with the early correction and without it.
+        func left(_ typed: [String]) async throws -> (early: [String], wrong: [String], wrongWithout: [String]) {
+            var result: (early: [String], wrong: [String], wrongWithout: [String]) = ([], [], [])
+            for word in typed {
+                guard let early = firstCorrection(word, [.english, .russian]) else { continue }
+                result.early.append(word)
+                let shown = try XCTUnwrap(LayoutMapper.shared.convert(word, from: early.source, to: early.target, activeLayouts: Self.layouts))
+                if await finish(shown, early, engine: engine) != word { result.wrong.append(word) }
+                let planned = await engine.planCorrection(word)
+                if case .autoReplace = planned.plan { result.wrongWithout.append(word) }
+            }
+            return result
+        }
+
+        let listed = try words(.english, limit: 60_000).map(\.text)
+        let known = try await left(listed + words(.russian, limit: 60_000).map(\.text))
+        print("EARLY whole check, known words: \(known.early.count) early, left wrong \(known.wrong), without \(known.wrongWithout)")
+        XCTAssertLessThanOrEqual(known.wrong.count, known.wrongWithout.count + 1)
+        let ending = try await left(known.early.map { $0 + "." } + ["bcrypt.", "jwt."])
+        print("EARLY whole check, with a dot: \(ending.early.count) early, left wrong \(ending.wrong), without \(ending.wrongWithout)")
+        XCTAssertLessThanOrEqual(ending.wrong.count, ending.wrongWithout.count + 1)
+
+        let path = "/usr/share/dict/words"
+        guard let dictionary = try? String(contentsOfFile: path, encoding: .utf8) else {
+            throw XCTSkip("No \(path) here")
+        }
+        let frequency = try XCTUnwrap(WordFrequencyModel.shared("en"))
+        let unlisted = Set(dictionary.split(separator: "\n").map { $0.lowercased() }).filter { $0.count >= 3 && !frequency.contains($0) }.sorted()
+        let independent = try await left(unlisted)
+        print("EARLY whole check, \(unlisted.count) unlisted words: early \(independent.early.count) \(independent.early), left wrong \(independent.wrong), without \(independent.wrongWithout)")
+        XCTAssertLessThan(Double(independent.early.count) / Double(unlisted.count), 0.0003)
+        XCTAssertLessThanOrEqual(independent.wrong.count, independent.wrongWithout.count + 10)
     }
 
     /// A word corrected by mistake is put back once it is finished, and one corrected

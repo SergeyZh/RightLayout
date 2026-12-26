@@ -12,7 +12,7 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         static let keyCodes: [Character: CGKeyCode] = [
             "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
             "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38,
-            "k": 40, "n": 45, "m": 46, "/": 44, " ": 49
+            "k": 40, "n": 45, "m": 46, "/": 44, ".": 47, "-": 27, ";": 41, ",": 43, " ": 49, "\r": 36
         ]
         var layout = Language.english
 
@@ -22,7 +22,7 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
 
         func character(_ keyCode: CGKeyCode) -> String? {
             guard let key = Self.keyCodes.first(where: { $0.value == keyCode })?.key else { return nil }
-            guard layout != .english, key != " " else { return String(key) }
+            guard layout != .english, !" \r-".contains(key) else { return String(key) }
             return LayoutMapper.shared.convert(String(key), from: .english, to: layout, activeLayouts: Self.layouts)
         }
     }
@@ -46,7 +46,8 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         let settings = SettingsManager.shared
         let saved = (
             settings.isEnabled, settings.autoSwitchLayout, settings.activeLayouts, settings.customEnabledLanguages,
-            settings.isLearningEnabled, settings.behaviorPreset, settings.decisionPipeline
+            settings.isLearningEnabled, settings.behaviorPreset, settings.decisionPipeline,
+            settings.holdEnterForCorrection
         )
         restoreSettings = {
             settings.isEnabled = saved.0
@@ -56,6 +57,7 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
             settings.isLearningEnabled = saved.4
             settings.behaviorPreset = saved.5
             settings.decisionPipeline = saved.6
+            settings.holdEnterForCorrection = saved.7
         }
         settings.isEnabled = true
         settings.autoSwitchLayout = true
@@ -74,6 +76,7 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         monitor.skipSecureInputCheck = true
         monitor.skipEventPosting = true
         monitor.layoutSwitchForTesting = { [keyboard] in keyboard?.layout = $0 }
+        monitor.currentLayoutForTesting = { [keyboard] in keyboard?.layout ?? .english }
         monitor.activeAppForTesting = "com.apple.TextEdit"
         await monitor.prepareEarlyCorrection()
         field = ""
@@ -218,6 +221,91 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         XCTAssertTrue(history.isEmpty)
     }
 
+    @MainActor
+    func testAWordTypedInABurstIsStillPutBack() async throws {
+        type("bcr")
+        try await settle()
+        XCTAssertEqual(field, "иск")
+        type("ypt the ")
+        try await settle()
+        XCTAssertEqual(field, "bcrypt the ")
+        XCTAssertEqual(keyboard.layout, .english)
+    }
+
+    @MainActor
+    func testEnterGoesThroughAfterAWordPutBack() async throws {
+        settings.holdEnterForCorrection = true
+        type("bcrypt")
+        try await settle()
+        type("\r")
+        try await settle()
+        XCTAssertEqual(field, "bcrypt")
+        XCTAssertEqual(monitor.releasedEnterCount, 1, "What is sent is what was typed")
+    }
+
+    // MARK: A word of two languages
+
+    /// Types `start` on `first`'s layout by mistake, then switches by hand and types `end`.
+    @MainActor
+    private func typeWord(_ start: String, on first: Language, thenOn second: Language, _ end: String) async throws -> String {
+        field = ""
+        keyboard.layout = first
+        type(start)
+        try await settle()
+        keyboard.layout = second
+        await monitor.handleLayoutChange()
+        type(end)
+        try await settle()
+        let beforeSpace = field
+        type(" ")
+        try await settle()
+        XCTAssertEqual(field, beforeSpace + " ", "Right before the space already")
+        XCTAssertEqual(keyboard.layout, second, "The layout is the one switched to by hand")
+        return field
+    }
+
+    @MainActor
+    func testLettersTypedAfterSwitchingByHandAreKept() async throws {
+        // Keys are named by the letters they give on the English layout. The two words that
+        // start with "при" are apart: `settle` can't tell the same replacement twice in a row.
+        var word = try await typeWord("web-", on: .russian, thenOn: .russian, "lbpfqy")
+        XCTAssertEqual(word, "web-дизайн ")
+        word = try await typeWord("ghb-", on: .english, thenOn: .english, "release")
+        XCTAssertEqual(word, "при-release ")
+        word = try await typeWord("html-", on: .russian, thenOn: .russian, "rjl")
+        XCTAssertEqual(word, "html-код ")
+        word = try await typeWord("ghbdtn/", on: .english, thenOn: .english, "txt")
+        XCTAssertEqual(word, "привет.txt ")
+        word = try await typeWord("online-", on: .russian, thenOn: .russian, "irjkf")
+        XCTAssertEqual(word, "online-школа ")
+        word = try await typeWord("google-", on: .russian, thenOn: .russian, "nf,kbwf")
+        XCTAssertEqual(word, "google-таблица ")
+    }
+
+    @MainActor
+    func testLettersErasedAfterSwitchingByHandAreForgotten() async throws {
+        type("ghb-")
+        try await settle()
+        keyboard.layout = .english
+        type("rel")
+        for _ in 0..<4 { press(Self.backspace) }
+        XCTAssertEqual(field, "при")
+        keyboard.layout = .russian
+        type("dtn ")
+        try await settle()
+        XCTAssertEqual(field, "привет ")
+    }
+
+    @MainActor
+    func testSwitchingByHandInTheWordSaysNothingAgainstTheCorrection() async throws {
+        type("ghb-")
+        try await settle()
+        keyboard.layout = .english
+        await monitor.handleLayoutChange()
+        let signal = await engine.lastReportedSignal
+        XCTAssertNil(signal)
+    }
+
     // MARK: Taking it back
 
     @MainActor
@@ -328,6 +416,12 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         XCTAssertEqual(check("Да, gh"), "behind")
         XCTAssertEqual(check("Да, xyz"), "different")
         XCTAssertEqual(check("абвghb"), "refused", "The end of another word")
+        for before in ["site.", "a/", "-", "1", "a@", "_"] {
+            XCTAssertEqual(check(before + "ghb"), "refused", before)
+        }
+        for before in ["(", "Да \"", "«", "“", "[", "\n", "\t"] {
+            XCTAssertEqual(check(before + "ghb"), "ready ghb", before)
+        }
         XCTAssertEqual(check("ghbабв", caret: 3), "refused", "Typed into a word")
         XCTAssertEqual(check("ghb", selectionLength: 0), "ready ghb")
         XCTAssertEqual(check("ghbxx", caret: 3, selectionLength: 2), "refused")
@@ -336,9 +430,10 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
     private let early = EarlyCorrection(typed: "ghb", converted: "при", source: .english, target: .russian, likelihood: 4000)
 
     func testAFinishedWordIsKnownInBothLayouts() {
-        func word(_ token: String) -> [String] {
-            let word = EventMonitor.finishedEarlyWord(token, correction: early, activeLayouts: Keyboard.layouts)
-            return [word.original, word.shown]
+        func word(_ token: String, switchedByHandAt position: Int? = nil) -> [String] {
+            let word = EventMonitor.finishedEarlyWord(
+                token, correction: early, switchedByHandAt: position, activeLayouts: Keyboard.layouts)
+            return [word.original, word.shown] + (word.tail.isEmpty ? [] : [word.tail, EventMonitor.checkedPart(of: word)])
         }
         XCTAssertEqual(word("привет"), ["ghbdtn", "привет"])
         // Keys held during the switch, or taken by Slack before it noticed it.
@@ -346,15 +441,18 @@ final class EarlyCorrectionMonitorTests: XCTestCase {
         XCTAssertEqual(word("приdет"), ["ghbdtn", "привет"])
         XCTAssertEqual(word("при"), ["ghb", "при"])
         XCTAssertEqual(word("пр"), ["gh", "пр"], "Shortened with Backspace")
+        XCTAssertEqual(word("при-release", switchedByHandAt: 4), ["ghb-", "при-", "release", "ghb"])
+        XCTAssertEqual(word("приdtn.txt", switchedByHandAt: 7), ["ghbdtn/", "привет.", "txt", "ghbdtn"])
     }
 
     func testLettersTheAppTookInTheOldLayoutAreFound() {
-        func word(_ text: String, caret: Int? = nil) -> String? {
-            EventMonitor.earlyWord("привет", in: snapshot(text, caret: caret), correction: early, activeLayouts: Keyboard.layouts)
+        func word(_ text: String, caret: Int? = nil, tail: String = "") -> String? {
+            EventMonitor.earlyWord(.init(original: "ghbdtn", shown: "привет", tail: tail), in: snapshot(text, caret: caret), correction: early, activeLayouts: Keyboard.layouts)
         }
         XCTAssertEqual(word("Да, приdtn "), "приdtn")
         XCTAssertEqual(word("Да, привет "), "привет")
         XCTAssertEqual(word("Да, приdет к", caret: 9), "приdет")
         XCTAssertNil(word("Да, приdt"), "Not all of it is there yet")
+        XCTAssertEqual(word("Да, приdtn-release ", tail: "-release"), "приdtn-release")
     }
 }
