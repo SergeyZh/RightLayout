@@ -383,6 +383,15 @@
 "Letter trigrams" = "טריגרמות של אותיות";
 "How much a string sounds like a language" = "עד כמה מחרוזת נשמעת כמו שפה";
 "Probabilities of three letters in a row. Judges strings that are in no dictionary, such as names and new words. Turned off, every string sounds equally foreign." = "הסתברויות של שלוש אותיות ברצף. שופטות מחרוזות שאינן באף מילון, כמו שמות ומילים חדשות. כשהן כבויות, כל מחרוזת נשמעת זרה באותה מידה.";
+"Most words are checked once they end. A word whose start is surely from another layout doesn't have to wait." = "רוב המילים נבדקות בסופן. מילה שתחילתה בוודאות מפריסה אחרת לא צריכה לחכות.";
+"While you type" = "תוך כדי הקלדה";
+"Unfinished words" = "מילים שלא הושלמו";
+"\"ghb\" → \"при\", and you go on typing \"вет\"" = "\"ghb\" → \"при\", וממשיכים להקליד \"вет\"";
+"Compares how often words of each language start with these letters. If the start is far likelier in the other layout and almost no word of its own language has it, it is converted at once and the layout switched, so you finish the word in the right one. Only letters count: code, paths, abbreviations in capitals and starts of whitelisted words wait for the end. Works only where the app's text can be read back, not in terminals, and not with the conservative style or with layout switching off. The finished word is checked as usual and put back if it was right as typed. The hotkey takes the correction back, and the word then stays as typed." = "משווה באיזו תדירות מילים בכל שפה מתחילות באותיות האלה. אם ההתחלה סבירה הרבה יותר בפריסה האחרת וכמעט אין מילה בשפה שלה שמתחילה כך, היא מומרת מיד והפריסה מוחלפת, כך שמסיימים את המילה בפריסה הנכונה. נספרות רק אותיות: קוד, נתיבים, קיצורים באותיות גדולות ותחילות של מילים מהרשימה הלבנה מחכים לסוף המילה. פועל רק היכן שאפשר לקרוא את הטקסט של היישום, לא במסופים, לא בסגנון השמרני ולא כשהחלפת הפריסה כבויה. המילה הגמורה נבדקת כרגיל ומוחזרת אם הוקלדה נכון. מקש הקיצור מבטל את התיקון, והמילה נשארת כפי שהוקלדה.";
+"Letters to start with" = "מכמה אותיות להתחיל";
+"Times likelier" = "פי כמה סביר יותר";
+"An unfinished word is converted from this many letters. More letters mean fewer mistakes, but later corrections." = "מילה שלא הושלמה מומרת החל ממספר האותיות הזה. יותר אותיות פירושן פחות טעויות, אבל תיקון מאוחר יותר.";
+"How many times likelier the start of the word must be in the other layout." = "פי כמה תחילת המילה צריכה להיות סבירה יותר בפריסה האחרת.";
 "End of a word" = "סוף מילה";
 "The word is checked when a space or Enter ends it. Punctuation stays part of the word." = "המילה נבדקת כשרווח או Enter מסיימים אותה. סימני פיסוק נשארים חלק מהמילה.";
 "Hold Enter" = "עיכוב Enter";
@@ -668,6 +677,13 @@
 "Decided" = "הכריע";
 "Not reached: an earlier block settled the decision, or the word didn't get here." = "לא הגיע: בלוק מוקדם יותר הכריע, או שהמילה לא הגיעה לכאן.";
 "Clear" = "ניקוי";
+"From \"%@\" on: \"%@\" is %@ times likelier, corrected before the word is finished" = "החל מ-\"%@\": \"%@\" סביר פי %@, תוקן לפני סוף המילה";
+"No start of the word is surely from another layout: left for its end" = "אין תחילה של המילה שהיא בוודאות מפריסה אחרת: יוכרע בסוף המילה";
+"\"%@\" is left for the end of the word: a rule, the correction style or learning" = "\"%@\" נשאר לסוף המילה: כלל, סגנון התיקון או הלמידה";
+"Only where the app's text can be read back: left for the end of the word" = "רק היכן שאפשר לקרוא את הטקסט של היישום: יוכרע בסוף המילה";
+"Needs the layout to be switched: left for the end of the word" = "דורש החלפת פריסה: יוכרע בסוף המילה";
+"The whole word: \"%@\" stays" = "המילה השלמה: \"%@\" נשארת";
+"The whole word is \"%@\" after all: put back as typed" = "המילה השלמה היא בכל זאת \"%@\": הוחזרה כפי שהוקלדה";
 
 /* Algorithm page: replacing the word */
 "Replacing the word" = "החלפת המילה";

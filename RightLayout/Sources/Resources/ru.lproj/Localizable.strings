@@ -506,6 +506,15 @@
 "Letter trigrams" = "Триграммы букв";
 "How much a string sounds like a language" = "Насколько строка «звучит» как язык";
 "Probabilities of three letters in a row. Judges strings that are in no dictionary, such as names and new words. Turned off, every string sounds equally foreign." = "Вероятности трёх букв подряд. Оценивают строки, которых нет ни в одном словаре, например имена и новые слова. Без них любая строка звучит одинаково чуждо.";
+"Most words are checked once they end. A word whose start is surely from another layout doesn't have to wait." = "Обычно слово проверяется, когда закончено. Слово, начало которого точно набрано не в той раскладке, этого не ждёт.";
+"While you type" = "Во время набора";
+"Unfinished words" = "Недописанные слова";
+"\"ghb\" → \"при\", and you go on typing \"вет\"" = "«ghb» → «при», и дальше вы набираете «вет»";
+"Compares how often words of each language start with these letters. If the start is far likelier in the other layout and almost no word of its own language has it, it is converted at once and the layout switched, so you finish the word in the right one. Only letters count: code, paths, abbreviations in capitals and starts of whitelisted words wait for the end. Works only where the app's text can be read back, not in terminals, and not with the conservative style or with layout switching off. The finished word is checked as usual and put back if it was right as typed. The hotkey takes the correction back, and the word then stays as typed." = "Сравнивает, как часто слова каждого языка начинаются с этих букв. Если в другой раскладке такое начало намного вероятнее, а в своём языке почти не встречается, оно сразу исправляется, раскладка переключается, и слово вы дописываете уже в нужной. Учитываются только буквы: код, пути, сокращения заглавными и начала слов из белого списка ждут конца слова. Работает только там, где текст приложения можно прочитать; не работает в терминалах, при осторожном стиле и при выключенном переключении раскладки. Законченное слово проверяется как обычно и возвращается, если было набрано верно. Горячая клавиша отменяет исправление, и слово остаётся как набрано.";
+"Letters to start with" = "Начиная со скольких букв";
+"Times likelier" = "Во сколько раз вероятнее";
+"An unfinished word is converted from this many letters. More letters mean fewer mistakes, but later corrections." = "Недописанное слово исправляется начиная с этого числа букв. Чем больше букв, тем меньше ошибок, но тем позже исправление.";
+"How many times likelier the start of the word must be in the other layout." = "Во сколько раз начало слова должно быть вероятнее в другой раскладке.";
 "End of a word" = "Конец слова";
 "The word is checked when a space or Enter ends it. Punctuation stays part of the word." = "Слово проверяется, когда его заканчивает пробел или Enter. Знаки препинания остаются частью слова.";
 "Hold Enter" = "Задержка Enter";
@@ -780,6 +789,13 @@
 "Proposed, rejected" = "Предложено, отклонено";
 "Decided" = "Принял решение";
 "Not reached: an earlier block settled the decision, or the word didn't get here." = "Не дошло: решение принял один из блоков раньше, или слово сюда не попало.";
+"From \"%@\" on: \"%@\" is %@ times likelier, corrected before the word is finished" = "С «%@»: «%@» вероятнее в %@ раз, исправлено до конца слова";
+"No start of the word is surely from another layout: left for its end" = "Ни одно начало слова не указывает уверенно на другую раскладку: решит конец слова";
+"\"%@\" is left for the end of the word: a rule, the correction style or learning" = "«%@» оставлено до конца слова: правило, стиль исправления или обучение";
+"Only where the app's text can be read back: left for the end of the word" = "Только там, где текст приложения можно прочитать: решит конец слова";
+"Needs the layout to be switched: left for the end of the word" = "Нужно переключение раскладки: решит конец слова";
+"The whole word: \"%@\" stays" = "Слово целиком: «%@» остаётся";
+"The whole word is \"%@\" after all: put back as typed" = "Слово целиком всё-таки «%@»: возвращено как набрано";
 
 /* Algorithm page: replacing the word */
 "Replacing the word" = "Замена слова";

@@ -73,6 +73,11 @@ actor FeedbackCollector {
         await finish(transactionId: trackingId, outcome: mapped, source: mapped.defaultSource)
     }
 
+    /// Drops a transaction whose outcome says nothing.
+    func discard(transactionId: UUID) {
+        pendingTransactions.removeValue(forKey: transactionId)
+    }
+
     func transaction(for id: UUID) -> CorrectionTransaction? {
         pendingTransactions[id]?.transaction
     }

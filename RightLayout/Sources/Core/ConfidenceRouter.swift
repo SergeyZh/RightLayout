@@ -970,78 +970,28 @@ actor ConfidenceRouter {
         return baseline
     }
     
-    func checkEarlySwitch(token: String) async -> LanguageDecision? {
-        // Ticket 34: Early Layout Switching
-        // Only run on tokens of sufficient length
-        guard token.count >= thresholds.correction.earlySwitchMinLength else { return nil }
-        
-        // Only consider if we can clearly identify the dominant script
-        guard let dominant = dominantScriptLanguage(token) else { return nil }
-        if dominant == .hebrew { return nil } // Skip hebrew for now (complex vowel handling)
-        
-        // 1. Check if the current script's language model thinks this is garbage
-        let currentScore = scoreWithNgramNormalized(token, language: dominant)
-        
-        // strict "garbage" threshold for established words, but for prefixes we need to be careful
-        // A low score on a prefix might just mean it's a rare prefix.
-        // However, if it's REALLY low (like consonant cluster 'ghb'), it's a good signal.
-        // Update: "ghb" scores 0.76 in English! So we can't be too strict here.
-        // We will rely on the MARGIN check later.
-        
-        // 2. Check alternative hypotheses
-        // We only care about layout switching (e.g. ruFromEnLayout)
-        let candidates: [LanguageHypothesis]
-        switch dominant {
-        case .english: candidates = [.ruFromEnLayout, .heFromEnLayout]
-        case .russian: candidates = [.enFromRuLayout] // skip hebrew target for safety
-        default: return nil
+    /// Whether a word corrected while it was typed stays corrected now that it is
+    /// finished, when the check of the whole word (`original`, as typed) didn't confirm it.
+    ///
+    /// Known as typed, it goes back, as that check would have left it, unless only the
+    /// corrected word (`shown`) is in the built-in lexicon ("фку" is "are"). Known only as
+    /// corrected, it stays. When it is known in neither layout, a word that went
+    /// on after it was corrected stays unless it sounds more like the language it was typed
+    /// in: "ghbdtndtyrb" is Russian all the same, "jwt" and "bcrypt" are not.
+    func keepsEarlyCorrection(_ early: EarlyCorrection, original: String, shown: String) -> Bool {
+        if BuiltinLexicon.contains(shown, language: early.target),
+           !BuiltinLexicon.contains(original, language: early.source) {
+            return true
         }
-        
-        let activeLayouts = await settings.activeLayouts
-        let enabledLanguages = await settings.enabledLanguages
-        
-        for hyp in candidates where hyp.isAllowed(in: enabledLanguages) {
-             let target = hyp.targetLanguage
-             let source = dominant
-             
-             // Convert
-             guard let converted = LayoutMapper.shared.convertBest(token, from: source, to: target, activeLayouts: activeLayouts),
-                   converted != token else { continue }
-                   
-             // Validate target
-             let targetScore = scoreWithNgramNormalized(converted, language: target)
-             
-             // Dynamic Threshold Logic for Early Switching:
-             // 1. If target is VERY confident (>0.95), we accept a smaller improvement over source (margin 0.15).
-             //    This captures cases like "ghb" -> "при" (0.95 vs 0.76).
-             // 2. If target is CONFIDENT (>0.90), we need a strong improvement (margin 0.30).
-             //    This captures "ghbdtn" -> "привет" (0.92 vs 0.48).
-             
-             var shouldSwitch = false
-             if targetScore >= 0.95 {
-                 if targetScore > currentScore + 0.15 { shouldSwitch = true }
-             } else if targetScore >= 0.90 {
-                 if targetScore > currentScore + 0.30 { shouldSwitch = true }
-             }
-             
-             if shouldSwitch {
-                  logger.info("🚀 EARLY SWITCH: \(token) -> \(converted) (\(hyp.rawValue)) (src=\(currentScore), tgt=\(targetScore))")
-                  DecisionLogger.shared.logDecision(token: token, path: "EARLY_SWITCH", result: LanguageDecision(
-                      language: target,
-                      layoutHypothesis: hyp,
-                      confidence: 1.0,
-                      scores: [:]
-                  ))
-                  return LanguageDecision(
-                      language: target,
-                      layoutHypothesis: hyp,
-                      confidence: 1.0, // Force accept
-                      scores: [:]
-                  )
-             }
-         }
-        
-        return nil
+        if wordValidator.confidence(for: original, language: early.source) >= thresholds.targetWordMin {
+            return false
+        }
+        if wordValidator.confidence(for: shown, language: early.target) >= thresholds.targetWordMin {
+            return true
+        }
+        guard shown.filter(\.isLetter).count > early.converted.count else { return false }
+        return scoreWithNgramNormalized(shown, language: early.target)
+            >= scoreWithNgramNormalized(original, language: early.source)
     }
 
     private func checkFastPath(_ text: String) -> LanguageDecision? {

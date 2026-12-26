@@ -506,6 +506,15 @@
 "Letter trigrams" = "Letter trigrams";
 "How much a string sounds like a language" = "How much a string sounds like a language";
 "Probabilities of three letters in a row. Judges strings that are in no dictionary, such as names and new words. Turned off, every string sounds equally foreign." = "Probabilities of three letters in a row. Judges strings that are in no dictionary, such as names and new words. Turned off, every string sounds equally foreign.";
+"Most words are checked once they end. A word whose start is surely from another layout doesn't have to wait." = "Most words are checked once they end. A word whose start is surely from another layout doesn't have to wait.";
+"While you type" = "While you type";
+"Unfinished words" = "Unfinished words";
+"\"ghb\" → \"при\", and you go on typing \"вет\"" = "\"ghb\" → \"при\", and you go on typing \"вет\"";
+"Compares how often words of each language start with these letters. If the start is far likelier in the other layout and almost no word of its own language has it, it is converted at once and the layout switched, so you finish the word in the right one. Only letters count: code, paths, abbreviations in capitals and starts of whitelisted words wait for the end. Works only where the app's text can be read back, not in terminals, and not with the conservative style or with layout switching off. The finished word is checked as usual and put back if it was right as typed. The hotkey takes the correction back, and the word then stays as typed." = "Compares how often words of each language start with these letters. If the start is far likelier in the other layout and almost no word of its own language has it, it is converted at once and the layout switched, so you finish the word in the right one. Only letters count: code, paths, abbreviations in capitals and starts of whitelisted words wait for the end. Works only where the app's text can be read back, not in terminals, and not with the conservative style or with layout switching off. The finished word is checked as usual and put back if it was right as typed. The hotkey takes the correction back, and the word then stays as typed.";
+"Letters to start with" = "Letters to start with";
+"Times likelier" = "Times likelier";
+"An unfinished word is converted from this many letters. More letters mean fewer mistakes, but later corrections." = "An unfinished word is converted from this many letters. More letters mean fewer mistakes, but later corrections.";
+"How many times likelier the start of the word must be in the other layout." = "How many times likelier the start of the word must be in the other layout.";
 "End of a word" = "End of a word";
 "The word is checked when a space or Enter ends it. Punctuation stays part of the word." = "The word is checked when a space or Enter ends it. Punctuation stays part of the word.";
 "Hold Enter" = "Hold Enter";
@@ -780,6 +789,13 @@
 "Proposed, rejected" = "Proposed, rejected";
 "Decided" = "Decided";
 "Not reached: an earlier block settled the decision, or the word didn't get here." = "Not reached: an earlier block settled the decision, or the word didn't get here.";
+"From \"%@\" on: \"%@\" is %@ times likelier, corrected before the word is finished" = "From \"%@\" on: \"%@\" is %@ times likelier, corrected before the word is finished";
+"No start of the word is surely from another layout: left for its end" = "No start of the word is surely from another layout: left for its end";
+"\"%@\" is left for the end of the word: a rule, the correction style or learning" = "\"%@\" is left for the end of the word: a rule, the correction style or learning";
+"Only where the app's text can be read back: left for the end of the word" = "Only where the app's text can be read back: left for the end of the word";
+"Needs the layout to be switched: left for the end of the word" = "Needs the layout to be switched: left for the end of the word";
+"The whole word: \"%@\" stays" = "The whole word: \"%@\" stays";
+"The whole word is \"%@\" after all: put back as typed" = "The whole word is \"%@\" after all: put back as typed";
 
 /* Algorithm page: replacing the word */
 "Replacing the word" = "Replacing the word";

@@ -12,6 +12,9 @@ enum DecisionComponent: String, CaseIterable, Sendable {
     case systemSpellChecker
     case trigramModel
 
+    // While the word is typed
+    case earlyCorrection
+
     // Before routing
     case zeroInterference
     case abbreviations
@@ -70,15 +73,25 @@ enum DecisionParameter: String, CaseIterable, Sendable {
     case deferredTimeout
     case learningAutoDemoteBelow
     case learningHintDemoteBelow
+    case earlyMinimumLength
+    case earlyLikelihood
 
     enum Unit: Sendable {
         /// A share or confidence, shown in percent.
         case percent
         case seconds
+        case letters
+        /// "1000×".
+        case times
     }
 
     var unit: Unit {
-        self == .deferredTimeout ? .seconds : .percent
+        switch self {
+        case .deferredTimeout: return .seconds
+        case .earlyMinimumLength: return .letters
+        case .earlyLikelihood: return .times
+        default: return .percent
+        }
     }
 
     var range: ClosedRange<Double> {
@@ -89,13 +102,22 @@ enum DecisionParameter: String, CaseIterable, Sendable {
             return 0.0...0.5
         case .deferredTimeout:
             return 1.0...15.0
+        case .earlyMinimumLength:
+            return 3.0...8.0
+        case .earlyLikelihood:
+            return 100.0...10_000.0
         default:
             return 0.10...1.0
         }
     }
 
     var step: Double {
-        self == .deferredTimeout ? 0.5 : 0.01
+        switch unit {
+        case .percent: return 0.01
+        case .seconds: return 0.5
+        case .letters: return 1
+        case .times: return 100
+        }
     }
 
     /// The value the code uses unless the user changes it.
@@ -122,6 +144,8 @@ enum DecisionParameter: String, CaseIterable, Sendable {
         case .deferredTimeout: return thresholds.timing.pendingWordTimeout
         case .learningAutoDemoteBelow: return 0.70
         case .learningHintDemoteBelow: return 0.50
+        case .earlyMinimumLength: return Double(thresholds.correction.earlySwitchMinLength)
+        case .earlyLikelihood: return thresholds.correction.earlySwitchLikelihood
         }
     }
 

@@ -157,9 +157,54 @@ final class DecisionPlaygroundTests: XCTestCase {
         XCTAssertEqual(first.map(\.outcome), second.map(\.outcome))
     }
 
+    // MARK: Words corrected before they are finished
+
+    /// Turns off the correction of unfinished words, to see one replaced whole.
+    @MainActor
+    private func wordsWaitForTheirEnd() {
+        SettingsManager.shared.setDecisionComponent(.earlyCorrection, enabled: false)
+    }
+
+    func testAnUnfinishedWordIsShownCorrectedFromItsStart() async {
+        let word = await check("ghbdtn")[0]
+        XCTAssertEqual(word.outcome, .replace)
+        XCTAssertEqual(word.shown, "привет")
+        let early = word.events.filter { $0.step == .earlyCorrection }
+        XCTAssertEqual(early.map(\.note), [.earlyFound, .earlyStays], "\(word.events)")
+        XCTAssertEqual(early.first.map { Array($0.arguments.prefix(2)) }, ["ghb", "при"])
+        XCTAssertEqual(early.last?.arguments, ["привет"])
+        // Only the start is replaced; the rest is typed in the right layout.
+        XCTAssertTrue(word.events.contains { $0.step == .fieldCheck && $0.arguments == ["ghb"] }, "\(word.events)")
+
+        let slack = await check("ghbdtn", in: .slack)[0]
+        XCTAssertEqual(slack.events.first { $0.step == .verifiedRetype }?.arguments, ["3", "при"])
+    }
+
+    func testAWordRightAsTypedIsShownPutBack() async {
+        let word = await check("bcrypt")[0]
+        XCTAssertEqual(word.outcome, .leave)
+        XCTAssertEqual(word.shown, "bcrypt")
+        XCTAssertEqual(word.events.filter { $0.step == .earlyCorrection }.map(\.note), [.earlyFound, .earlyGoesBack])
+    }
+
+    func testWhyAWordWaitsForItsEnd() async {
+        func note(_ text: String, in app: PlaygroundApp = .readsText, settings: PlaygroundApplySettings = PlaygroundApplySettings()) async -> ProbeNote? {
+            await check(text, in: app, settings: settings)[0].events.first { $0.step == .earlyCorrection }?.note
+        }
+        let sure = await note("system")
+        XCTAssertEqual(sure, .earlyUnsure)
+        let hidden = await note("ghbdtn", in: .hidesText)
+        XCTAssertEqual(hidden, .earlyNeedsText)
+        var settings = PlaygroundApplySettings()
+        settings.switchesLayout = false
+        let noSwitch = await note("ghbdtn", settings: settings)
+        XCTAssertEqual(noSwitch, .earlyNeedsLayoutSwitch)
+    }
+
     // MARK: Replacing the word
 
     func testAnAppThatReadsItsTextIsWrittenInPlace() async {
+        await wordsWaitForTheirEnd()
         let word = await check("ghbdtn")[0]
         XCTAssertTrue(steps(word, .decided).contains(.accessibilityWrite), "\(word.events)")
         XCTAssertTrue(word.events.contains { $0.step == .fieldCheck && $0.arguments == ["ghbdtn␣"] })
@@ -167,6 +212,7 @@ final class DecisionPlaygroundTests: XCTestCase {
     }
 
     func testSlackIsRetypedAndReadBack() async {
+        await wordsWaitForTheirEnd()
         let word = await check("ghbdtn", in: .slack)[0]
         XCTAssertEqual(word.outcome, .replace)
         XCTAssertTrue(steps(word, .rejected).contains(.accessibilityWrite))
@@ -210,11 +256,13 @@ final class DecisionPlaygroundTests: XCTestCase {
     }
 
     func testAHeldEnterIsNotRetypedYet() async {
+        await wordsWaitForTheirEnd()
         let word = await check("ghbdtn", in: .slack, endsWithEnter: true)[0]
         XCTAssertEqual(word.events.first { $0.step == .verifiedRetype }?.arguments, ["6", "привет"])
     }
 
     func testAHeldEnterShowsWhatItDidWithACorrectedWord() async {
+        await wordsWaitForTheirEnd()
         let word = await check("ghbdtn", endsWithEnter: true)[0]
         XCTAssertEqual(word.outcome, .replace)
         XCTAssertEqual(word.events.first { $0.step == .holdEnter }?.note, .enterHeld, "\(word.events)")

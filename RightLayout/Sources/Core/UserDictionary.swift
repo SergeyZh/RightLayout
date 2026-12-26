@@ -93,6 +93,14 @@ public actor UserDictionary {
         return rule
     }
     
+    /// Whether a word starting with `prefix` is to be kept as typed.
+    func keepsWord(startingWith prefix: String) -> Bool {
+        let normalized = normalize(prefix)
+        return tokenToId.contains { token, id in
+            token.hasPrefix(normalized) && rules[id]?.action == .keepAsIs
+        }
+    }
+
     public func addRule(_ rule: UserDictionaryRule) {
         let normalized = normalize(rule.token)
         

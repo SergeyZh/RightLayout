@@ -104,6 +104,22 @@ enum AlgorithmDiagram {
 
     static let stages: [AlgorithmStage] = [
         AlgorithmStage(
+            id: "typing",
+            title: "While you type",
+            detail: "Most words are checked once they end. A word whose start is surely from another layout doesn't have to wait.",
+            nodes: [
+                AlgorithmNode(
+                    id: "earlyCorrection",
+                    title: "Unfinished words",
+                    summary: "\"ghb\" → \"при\", and you go on typing \"вет\"",
+                    detail: "Compares how often words of each language start with these letters. If the start is far likelier in the other layout and almost no word of its own language has it, it is converted at once and the layout switched, so you finish the word in the right one. Only letters count: code, paths, abbreviations in capitals and starts of whitelisted words wait for the end. Works only where the app's text can be read back, not in terminals, and not with the conservative style or with layout switching off. The finished word is checked as usual and put back if it was right as typed. The hotkey takes the correction back, and the word then stays as typed.",
+                    systemImage: "character.cursor.ibeam",
+                    toggle: .component(.earlyCorrection),
+                    controls: [.parameter(.earlyMinimumLength), .parameter(.earlyLikelihood)]
+                )
+            ]
+        ),
+        AlgorithmStage(
             id: "boundary",
             title: "End of a word",
             detail: "The word is checked when a space or Enter ends it. Punctuation stays part of the word.",
@@ -580,6 +596,8 @@ extension DecisionParameter {
         case .deferredTimeout: return "Wait for the next word"
         case .learningAutoDemoteBelow: return "Suggest instead of replacing below"
         case .learningHintDemoteBelow: return "Hotkey only below"
+        case .earlyMinimumLength: return "Letters to start with"
+        case .earlyLikelihood: return "Times likelier"
         }
     }
 
@@ -625,6 +643,10 @@ extension DecisionParameter {
             return "Corrections become suggestions in a context where even the hopeful estimate of kept corrections is below this."
         case .learningHintDemoteBelow:
             return "Suggestions become hotkey-only where it is below this."
+        case .earlyMinimumLength:
+            return "An unfinished word is converted from this many letters. More letters mean fewer mistakes, but later corrections."
+        case .earlyLikelihood:
+            return "How many times likelier the start of the word must be in the other layout."
         }
     }
 }
